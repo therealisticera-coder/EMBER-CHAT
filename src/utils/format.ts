@@ -1,4 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
+import { friendlyStorageError, isStorageError } from './storageUpload';
 
 export const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -75,6 +76,9 @@ export function tsToMs(ts: Timestamp | null | undefined): number {
 
 export function extractErrorMessage(err: unknown): string {
   if (!err) return 'An unexpected error occurred.';
+  if (isStorageError(err)) {
+    return friendlyStorageError(err);
+  }
   if (err instanceof Error) {
     try {
       const parsed = JSON.parse(err.message);

@@ -13,8 +13,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, OWNER_EMAIL, storage } from '../firebase/config';
+import { db, handleFirestoreError, OperationType, OWNER_EMAIL } from '../firebase/config';
 import type {
   GiftCatalogItem,
   GiftCategory,
@@ -24,6 +23,12 @@ import type {
 } from '../types';
 import { DEFAULT_GIFT_CATALOG } from '../utils/giftCatalog';
 import { randomId, safeUrl } from '../utils/format';
+import {
+  sanitizeFileName,
+  uploadWithProgress,
+  validateImageFile,
+  validateProofFile,
+} from '../utils/storageUpload';
 import { ensureDirectChat, sendChatMessage } from './chat';
 import { createNotification } from './notifications';
 
@@ -46,21 +51,23 @@ export async function seedGiftCatalogIfAdmin(adminUid?: string) {
   await batch.commit();
 }
 
-export async function uploadGiftImage(giftId: string, file: File): Promise<string> {
-  if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
-    throw new Error('Gift image must be JPG, PNG, WebP, or GIF.');
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Gift image must be under 5 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
+export async function uploadGiftImage(
+  giftId: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const mime = validateImageFile(file, {
+    allowGif: true,
+    maxBytes: 5 * 1024 * 1024,
+    label: 'Gift image',
+  });
+  const safeName = sanitizeFileName(file.name, 60);
   const path = `gifts/${giftId}/${Date.now()}_${safeName}`;
-  const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  return getDownloadURL(storageRef);
+  return uploadWithProgress(path, file, mime, onProgress);
 }
 
 export async function createGiftCatalogItem(params: {
+  id?: string;
   adminUid: string;
   name: string;
   category: GiftCategory;
@@ -77,24 +84,31 @@ export async function createGiftCatalogItem(params: {
   if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
     throw new Error('Gift price must be between 1 and 1,000,000 Stars.');
   }
-  const id = randomId('gft');
+  const id = params.id || randomId('gft');
   const cleanUrl = params.imageUrl?.trim() ? safeUrl(params.imageUrl.trim()) : '';
-  await setDoc(doc(db, 'giftsCatalog', id), {
-    id,
-    name: params.name.trim().slice(0, 60),
-    category: params.category,
-    description: params.description.trim().slice(0, 240) || 'Custom EMBER CHAT collectible gift.',
-    price,
-    imageKey: (params.imageKey || 'gift_box').slice(0, 64),
-    imageUrl: cleanUrl,
-    rarity: params.rarity,
-    isPremiumOnly: params.isPremiumOnly,
-    active: params.active,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    updatedBy: params.adminUid,
-  });
-  return id;
+  if (params.imageUrl?.trim() && !cleanUrl) {
+    throw new Error('Gift image URL must start with https:// or http://');
+  }
+  try {
+    await setDoc(doc(db, 'giftsCatalog', id), {
+      id,
+      name: params.name.trim().slice(0, 60),
+      category: params.category,
+      description: params.description.trim().slice(0, 240) || 'Custom EMBER CHAT collectible gift.',
+      price,
+      imageKey: (params.imageKey || 'gift_box').slice(0, 64),
+      imageUrl: cleanUrl,
+      rarity: params.rarity,
+      isPremiumOnly: params.isPremiumOnly,
+      active: params.active,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      updatedBy: params.adminUid,
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `giftsCatalog/${id}`);
+  }
 }
 
 export async function updateGiftCatalogItem(
@@ -316,19 +330,108 @@ export async function sendGiftTransaction(params: {
 
 // --- STAR PURCHASE REQUESTS ---
 
-export async function uploadStarProof(uid: string, file: File): Promise<string> {
-  const allowed = /^image\/(jpeg|png|webp|gif)$/.test(file.type) || file.type === 'application/pdf';
-  if (!allowed) {
-    throw new Error('Payment proof must be an image (JPG, PNG, WebP, GIF) or PDF.');
-  }
-  if (file.size > 10 * 1024 * 1024) {
-    throw new Error('Payment proof file must be under 10 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+export async function uploadStarProof(
+  uid: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const mime = validateProofFile(file, 10 * 1024 * 1024);
+  const safeName = sanitizeFileName(file.name, 80);
   const path = `starProofs/${uid}/${Date.now()}_${safeName}`;
-  const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  return getDownloadURL(storageRef);
+  return uploadWithProgress(path, file, mime, onProgress);
+}
+
+export async function adjustUserStars(params: {
+  adminUid: string;
+  target: UserProfile;
+  action: 'increase' | 'decrease';
+  amount: number;
+  reason?: string;
+}): Promise<{ previousBalance: number; newBalance: number }> {
+  const amount = Math.floor(Number(params.amount));
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
+    throw new Error('Enter a whole number of Stars between 1 and 10,000,000.');
+  }
+  if (!params.adminUid) {
+    throw new Error('Admin identity is missing. Please sign in again.');
+  }
+
+  const walletRef = doc(db, 'wallets', params.target.uid);
+  const txId = randomId('tx_adm');
+  const txRef = doc(db, 'starTransactions', txId);
+  const cleanReason = (params.reason || '').trim().slice(0, 60);
+  const label =
+    cleanReason ||
+    (params.action === 'increase' ? 'Admin Stars Added' : 'Admin Stars Deducted');
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const walletSnap = await tx.get(walletRef);
+      const previousBalance = walletSnap.exists()
+        ? Math.max(0, Math.floor(Number(walletSnap.data().starsBalance || 0)))
+        : 0;
+
+      if (params.action === 'decrease') {
+        if (previousBalance < amount) {
+          throw new Error(
+            `Cannot deduct ${amount.toLocaleString()} Stars. @${params.target.username} only has ${previousBalance.toLocaleString()} Stars.`
+          );
+        }
+      }
+
+      const newBalance =
+        params.action === 'increase'
+          ? previousBalance + amount
+          : previousBalance - amount;
+
+      if (newBalance < 0) {
+        throw new Error('Stars balance cannot become negative.');
+      }
+      if (newBalance > 100000000) {
+        throw new Error('Resulting balance exceeds the maximum allowed limit (100,000,000 Stars).');
+      }
+
+      if (walletSnap.exists()) {
+        tx.update(walletRef, {
+          starsBalance: newBalance,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(walletRef, {
+          uid: params.target.uid,
+          starsBalance: newBalance,
+          totalSent: 0,
+          totalReceived: 0,
+          initialDemoGranted: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.set(txRef, {
+        id: txId,
+        type: 'admin_adjust',
+        userId: params.target.uid,
+        counterpartyId: params.adminUid,
+        giftId: '',
+        giftName: label,
+        amount,
+        direction: params.action === 'increase' ? 'credit' : 'debit',
+        createdAt: serverTimestamp(),
+      });
+
+      return { previousBalance, newBalance };
+    });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Cannot deduct') ||
+        err.message.includes('negative') ||
+        err.message.includes('exceeds the maximum'))
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `wallets/${params.target.uid}`);
+  }
 }
 
 export async function submitStarPurchaseRequest(params: {

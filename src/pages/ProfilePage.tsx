@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { updateProfile } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -13,6 +14,7 @@ import {
 import {
   ArrowLeft,
   BadgeCheck,
+  Camera,
   Edit3,
   Flag,
   Flame,
@@ -21,10 +23,11 @@ import {
   MessageCircle,
   Phone,
   Save,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
-import { db } from '../firebase/config';
+import { auth, db } from '../firebase/config';
 import { Avatar, UserBadges } from '../components/Avatar';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
@@ -33,7 +36,8 @@ import { useToast } from '../contexts/ToastContext';
 import { ensureDirectChat } from '../services/chat';
 import { submitReport } from '../services/social';
 import type { ChannelRecord, ThemeId, UserGift, UserProfile } from '../types';
-import { extractErrorMessage, formatRelativeTime, safeUrl } from '../utils/format';
+import { extractErrorMessage, formatBytes, formatRelativeTime } from '../utils/format';
+import { sanitizeFileName, uploadWithProgress, validateImageFile } from '../utils/storageUpload';
 
 interface ProfilePageProps {
   viewingUser?: UserProfile | null;
@@ -62,20 +66,42 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
-  const [photoURL, setPhotoURL] = useState('');
   const [theme, setTheme] = useState<ThemeId>('ember');
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarMime, setAvatarMime] = useState<string>('');
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string>('');
+  const [removeCurrentAvatar, setRemoveCurrentAvatar] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [avatarError, setAvatarError] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Harassment or abuse');
   const [reportDetails, setReportDetails] = useState('');
 
   useEffect(() => {
+    if (!avatarFile) {
+      setAvatarPreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(avatarFile);
+    setAvatarPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [avatarFile]);
+
+  useEffect(() => {
     if (!target) return;
     setDisplayName(target.displayName);
     setBio(target.bio);
-    setPhotoURL(target.photoURL);
     setTheme(target.theme);
+    setAvatarFile(null);
+    setAvatarMime('');
+    setRemoveCurrentAvatar(false);
+    setUploadProgress(null);
+    setAvatarError('');
 
     let active = true;
     const load = async () => {
@@ -115,25 +141,87 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
 
   const activeTheme = THEME_OPTIONS.find((t) => t.id === target.theme) || THEME_OPTIONS[1];
 
+  const resetAvatarPicker = () => {
+    setAvatarFile(null);
+    setAvatarMime('');
+    setAvatarError('');
+    setUploadProgress(null);
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
+  };
+
+  const handleAvatarFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    setAvatarError('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const mime = validateImageFile(file, {
+        allowGif: false,
+        maxBytes: 5 * 1024 * 1024,
+        label: 'Profile picture',
+      });
+      setAvatarFile(file);
+      setAvatarMime(mime);
+      setRemoveCurrentAvatar(false);
+    } catch (err) {
+      setAvatarFile(null);
+      setAvatarMime('');
+      setAvatarError(extractErrorMessage(err));
+      if (avatarInputRef.current) avatarInputRef.current.value = '';
+    }
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!myProfile) return;
     setSaving(true);
+    setAvatarError('');
+    setUploadProgress(null);
     try {
-      const cleanUrl = photoURL.trim() ? safeUrl(photoURL.trim()) : '';
-      if (photoURL.trim() && !cleanUrl) {
-        throw new Error('Avatar URL must start with https:// or http://');
+      let nextPhotoURL = removeCurrentAvatar ? '' : myProfile.photoURL || '';
+      if (avatarFile) {
+        const mime =
+          avatarMime ||
+          validateImageFile(avatarFile, {
+            allowGif: false,
+            maxBytes: 5 * 1024 * 1024,
+            label: 'Profile picture',
+          });
+        setUploadProgress(0);
+        const safeName = sanitizeFileName(avatarFile.name, 60);
+        const storagePath = `avatars/${myProfile.uid}/${Date.now()}_${safeName}`;
+        try {
+          nextPhotoURL = await uploadWithProgress(storagePath, avatarFile, mime, (pct) => {
+            setUploadProgress(pct);
+          });
+        } catch (uploadErr) {
+          const friendly = extractErrorMessage(uploadErr);
+          setAvatarError(friendly);
+          throw new Error(friendly);
+        }
       }
+
       await updateDoc(doc(db, 'users', myProfile.uid), {
         displayName: displayName.trim().slice(0, 60) || myProfile.displayName,
         bio: bio.trim().slice(0, 300),
-        photoURL: cleanUrl,
+        photoURL: nextPhotoURL,
         theme,
         updatedAt: serverTimestamp(),
       });
+
+      if (auth.currentUser && (avatarFile || removeCurrentAvatar)) {
+        try {
+          await updateProfile(auth.currentUser, { photoURL: nextPhotoURL || null });
+        } catch {
+          // Firestore profile already updated; auth metadata sync is best-effort
+        }
+      }
+
+      resetAvatarPicker();
+      setRemoveCurrentAvatar(false);
       setEditing(false);
       showToast('Profile updated.', 'success');
     } catch (err) {
+      setUploadProgress(null);
       showToast(extractErrorMessage(err), 'error');
     } finally {
       setSaving(false);
@@ -291,37 +379,144 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       {isMe && editing && (
         <form
           onSubmit={handleSave}
-          className="bg-[#111111] border border-white/10 rounded-2xl p-6 space-y-4"
+          className="bg-[#111111] border border-white/10 rounded-2xl p-6 space-y-5"
         >
           <h2 className="text-lg font-semibold text-white">Edit Profile</h2>
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label htmlFor="prof-name" className="text-xs font-medium text-zinc-300">
-                Display Name
-              </label>
-              <input
-                id="prof-name"
-                type="text"
-                required
-                maxLength={60}
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
-              />
+
+          {/* Profile Picture Gallery Upload */}
+          <div className="p-4 rounded-xl bg-[#0a0a0a] border border-white/10 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="relative shrink-0">
+                {avatarPreviewUrl ? (
+                  <img
+                    src={avatarPreviewUrl}
+                    alt="Selected profile preview"
+                    className="w-20 h-20 rounded-full object-cover border-2 border-[#FF6A00]"
+                  />
+                ) : removeCurrentAvatar ? (
+                  <Avatar src="" name={displayName || myProfile?.displayName || 'User'} size="xl" />
+                ) : (
+                  <Avatar
+                    src={myProfile?.photoURL || ''}
+                    name={displayName || myProfile?.displayName || 'User'}
+                    size="xl"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-2 flex-1 min-w-0">
+                <div>
+                  <p className="text-xs font-medium text-zinc-200">Profile Picture</p>
+                  <p className="text-[11px] text-zinc-500">
+                    Choose a photo from your gallery or device (JPG, JPEG, PNG, WebP · max 5 MB).
+                  </p>
+                </div>
+
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  onChange={handleAvatarFileChange}
+                  className="hidden"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#FF6A00]" />
+                    {avatarFile
+                      ? 'Choose Different Photo'
+                      : myProfile?.photoURL && !removeCurrentAvatar
+                      ? 'Replace Profile Picture'
+                      : 'Upload Profile Picture'}
+                  </button>
+
+                  {avatarFile && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={resetAvatarPicker}
+                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-zinc-300 inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Undo Selection
+                    </button>
+                  )}
+
+                  {!avatarFile && myProfile?.photoURL && !removeCurrentAvatar && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => {
+                        setRemoveCurrentAvatar(true);
+                        setAvatarError('');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-[#FF3030]/10 hover:bg-[#FF3030]/20 text-xs text-[#FF6666] inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove
+                    </button>
+                  )}
+
+                  {removeCurrentAvatar && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => setRemoveCurrentAvatar(false)}
+                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-zinc-300"
+                    >
+                      Keep Current Photo
+                    </button>
+                  )}
+                </div>
+
+                {avatarFile && (
+                  <p className="text-[11px] text-emerald-400 truncate">
+                    Ready to upload: {avatarFile.name} ({formatBytes(avatarFile.size)})
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <label htmlFor="prof-photo" className="text-xs font-medium text-zinc-300">
-                Profile Picture URL (https://)
-              </label>
-              <input
-                id="prof-photo"
-                type="url"
-                value={photoURL}
-                onChange={(e) => setPhotoURL(e.target.value)}
-                placeholder="https://example.com/avatar.jpg"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
-              />
-            </div>
+
+            {uploadProgress !== null && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>Uploading profile picture...</span>
+                  <span className="font-mono tabular-nums text-[#FF6A00]">{uploadProgress}%</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full ember-gradient transition-all duration-200"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {avatarError && (
+              <div className="rounded-xl bg-[#FF3030]/10 border border-[#FF3030]/30 px-3 py-2 text-xs text-[#FF8A8A] leading-relaxed">
+                {avatarError}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="prof-name" className="text-xs font-medium text-zinc-300">
+              Display Name
+            </label>
+            <input
+              id="prof-name"
+              type="text"
+              required
+              maxLength={60}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -359,8 +554,16 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setEditing(false)}
-              className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300 hover:bg-white/10"
+              disabled={saving}
+              onClick={() => {
+                resetAvatarPicker();
+                setRemoveCurrentAvatar(false);
+                setDisplayName(myProfile?.displayName || '');
+                setBio(myProfile?.bio || '');
+                setTheme(myProfile?.theme || 'ember');
+                setEditing(false);
+              }}
+              className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300 hover:bg-white/10 disabled:opacity-50"
             >
               Cancel
             </button>
@@ -370,7 +573,11 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
               className="px-4 py-2 rounded-xl ember-gradient text-sm font-semibold text-white inline-flex items-center gap-2 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'Saving...' : 'Save Changes'}
+              {saving
+                ? uploadProgress !== null && uploadProgress < 100
+                  ? `Uploading ${uploadProgress}%...`
+                  : 'Saving...'
+                : 'Save Changes'}
             </button>
           </div>
         </form>

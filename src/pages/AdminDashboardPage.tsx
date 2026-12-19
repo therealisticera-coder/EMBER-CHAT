@@ -4,11 +4,10 @@ import {
   deleteDoc,
   doc,
   getDocs,
-  increment,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -19,6 +18,7 @@ import {
   Eye,
   Flame,
   Gift,
+  Minus,
   Plus,
   Search,
   Shield,
@@ -36,6 +36,7 @@ import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
+  adjustUserStars,
   approveStarPurchaseRequest,
   createGiftCatalogItem,
   deleteGiftCatalogItem,
@@ -57,19 +58,23 @@ import type {
   StatusRequest,
   UserGift,
   UserProfile,
+  Wallet,
 } from '../types';
 import {
   extractErrorMessage,
+  formatBytes,
   formatRelativeTime,
   randomId,
   safeUrl,
   tsToMs,
 } from '../utils/format';
 import { CATEGORY_LABELS } from '../utils/giftCatalog';
+import { validateImageFile } from '../utils/storageUpload';
 
 type AdminTab =
   | 'overview'
   | 'star_requests'
+  | 'stars_manage'
   | 'gifts'
   | 'access'
   | 'users'
@@ -116,6 +121,15 @@ export function AdminDashboardPage() {
   const [catalog, setCatalog] = useState<GiftCatalogItem[]>([]);
   const [giftHistory, setGiftHistory] = useState<UserGift[]>([]);
   const [txs, setTxs] = useState<StarTransaction[]>([]);
+  const [walletsMap, setWalletsMap] = useState<Record<string, Wallet>>({});
+
+  // Stars Management UI state
+  const [starsSearch, setStarsSearch] = useState('');
+  const [selectedStarsUid, setSelectedStarsUid] = useState<string>('');
+  const [starsAction, setStarsAction] = useState<'increase' | 'decrease'>('increase');
+  const [starsAmountInput, setStarsAmountInput] = useState('');
+  const [starsReasonInput, setStarsReasonInput] = useState('');
+  const [adjustingStars, setAdjustingStars] = useState(false);
 
   // Star Requests UI state
   const [starReqFilter, setStarReqFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
@@ -136,6 +150,9 @@ export function AdminDashboardPage() {
   const [giftImageKey, setGiftImageKey] = useState('gift_box');
   const [giftImageUrl, setGiftImageUrl] = useState('');
   const [giftImageFile, setGiftImageFile] = useState<File | null>(null);
+  const [giftImagePreviewUrl, setGiftImagePreviewUrl] = useState('');
+  const [giftUploadProgress, setGiftUploadProgress] = useState<number | null>(null);
+  const [giftFormError, setGiftFormError] = useState('');
   const [giftPremiumOnly, setGiftPremiumOnly] = useState(false);
   const [giftActive, setGiftActive] = useState(true);
   const [savingGift, setSavingGift] = useState(false);
@@ -216,7 +233,34 @@ export function AdminDashboardPage() {
   };
 
   useEffect(() => {
-    if (isAdmin) void loadAll();
+    if (!giftImageFile) {
+      setGiftImagePreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(giftImageFile);
+    setGiftImagePreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [giftImageFile]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void loadAll();
+    const unsubWallets = onSnapshot(
+      query(collection(db, 'wallets'), limit(300)),
+      (snap) => {
+        const next: Record<string, Wallet> = {};
+        snap.docs.forEach((d) => {
+          next[d.id] = d.data() as Wallet;
+        });
+        setWalletsMap(next);
+      },
+      (err) => {
+        console.warn('Admin wallets stream warning:', err);
+      }
+    );
+    return () => unsubWallets();
   }, [isAdmin]);
 
   useEffect(() => {
@@ -225,6 +269,27 @@ export function AdminDashboardPage() {
   }, [search, txTypeFilter, txDirFilter, txSort, ghSort]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.uid, u])), [users]);
+
+  const starsFilteredUsers = useMemo(() => {
+    const q = starsSearch.trim().toLowerCase().replace(/^@/, '');
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        u.usernameLower.includes(q) ||
+        u.displayName.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+    );
+  }, [users, starsSearch]);
+
+  const selectedStarsUser = useMemo(
+    () => (selectedStarsUid ? userMap.get(selectedStarsUid) || null : null),
+    [selectedStarsUid, userMap]
+  );
+
+  const adminAdjustHistory = useMemo(
+    () => txs.filter((t) => t.type === 'admin_adjust'),
+    [txs]
+  );
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/^@/, '');
@@ -385,29 +450,51 @@ export function AdminDashboardPage() {
     }
   };
 
-  const grantStars = async (target: UserProfile, amount: number) => {
+  const executeStarAdjustment = async (
+    target: UserProfile,
+    action: 'increase' | 'decrease',
+    amount: number,
+    reason?: string
+  ) => {
+    if (!profile) return;
+    setAdjustingStars(true);
     try {
-      await updateDoc(doc(db, 'wallets', target.uid), {
-        starsBalance: increment(amount),
-        updatedAt: serverTimestamp(),
-      });
-      const txId = randomId('tx_adm');
-      await setDoc(doc(db, 'starTransactions', txId), {
-        id: txId,
-        type: 'admin_adjust',
-        userId: target.uid,
-        counterpartyId: profile?.uid || 'admin',
-        giftId: '',
-        giftName: 'Owner Stars Grant',
+      const res = await adjustUserStars({
+        adminUid: profile.uid,
+        target,
+        action,
         amount,
-        direction: 'credit',
-        createdAt: serverTimestamp(),
+        reason,
       });
-      showToast(`Granted ${amount.toLocaleString()} Stars to @${target.username}`, 'success');
+      showToast(
+        `${action === 'increase' ? 'Added' : 'Deducted'} ${amount.toLocaleString()} Stars ${
+          action === 'increase' ? 'to' : 'from'
+        } @${target.username}. New balance: ${res.newBalance.toLocaleString()} ★`,
+        'success'
+      );
+      if (selectedStarsUid === target.uid) {
+        setStarsAmountInput('');
+        setStarsReasonInput('');
+      }
       void loadAll();
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setAdjustingStars(false);
     }
+  };
+
+  const requestQuickStarsGrant = (target: UserProfile, amount: number) => {
+    const current = walletsMap[target.uid]?.starsBalance ?? 0;
+    setConfirmState({
+      title: `Add ${amount.toLocaleString()} Stars to @${target.username}?`,
+      description: `Current balance: ${current.toLocaleString()} ★ → New balance: ${(current + amount).toLocaleString()} ★. This atomic adjustment is recorded in admin transaction history.`,
+      confirmLabel: `Add ${amount.toLocaleString()} ★`,
+      onConfirm: async () => {
+        setConfirmState(null);
+        await executeStarAdjustment(target, 'increase', amount, 'Admin Quick Stars Grant');
+      },
+    });
   };
 
   const reviewStatusRequest = async (
@@ -465,8 +552,11 @@ export function AdminDashboardPage() {
     setGiftImageKey('gift_box');
     setGiftImageUrl('');
     setGiftImageFile(null);
+    setGiftUploadProgress(null);
+    setGiftFormError('');
     setGiftPremiumOnly(false);
     setGiftActive(true);
+    if (giftFileRef.current) giftFileRef.current.value = '';
     setGiftModalOpen(true);
   };
 
@@ -480,38 +570,61 @@ export function AdminDashboardPage() {
     setGiftImageKey(g.imageKey || 'gift_box');
     setGiftImageUrl(g.imageUrl || '');
     setGiftImageFile(null);
+    setGiftUploadProgress(null);
+    setGiftFormError('');
     setGiftPremiumOnly(Boolean(g.isPremiumOnly));
     setGiftActive(g.active !== false);
+    if (giftFileRef.current) giftFileRef.current.value = '';
     setGiftModalOpen(true);
   };
 
   const handleGiftFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    setGiftFormError('');
     const file = e.target.files?.[0];
-    if (file) setGiftImageFile(file);
+    if (!file) return;
+    try {
+      validateImageFile(file, {
+        allowGif: true,
+        maxBytes: 5 * 1024 * 1024,
+        label: 'Gift image',
+      });
+      setGiftImageFile(file);
+    } catch (err) {
+      setGiftImageFile(null);
+      setGiftFormError(extractErrorMessage(err));
+      if (giftFileRef.current) giftFileRef.current.value = '';
+    }
   };
 
   const handleSaveGift = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    setGiftFormError('');
+    setGiftUploadProgress(null);
+
     const priceNum = Math.floor(Number(giftPrice));
     if (!giftName.trim()) {
-      showToast('Gift name is required.', 'error');
+      setGiftFormError('Gift name is required.');
       return;
     }
-    if (!Number.isFinite(priceNum) || priceNum <= 0) {
-      showToast('Enter a valid positive Star price.', 'error');
+    if (!Number.isFinite(priceNum) || priceNum <= 0 || priceNum > 1000000) {
+      setGiftFormError('Enter a valid Star price between 1 and 1,000,000.');
       return;
     }
+
     setSavingGift(true);
     try {
       let finalImageUrl = giftImageUrl.trim();
-      if (finalImageUrl && !safeUrl(finalImageUrl)) {
+      if (!giftImageFile && finalImageUrl && !safeUrl(finalImageUrl)) {
         throw new Error('Image URL must start with https:// or http://');
       }
 
       if (editingGift) {
         if (giftImageFile) {
-          finalImageUrl = await uploadGiftImage(editingGift.id, giftImageFile);
+          setGiftUploadProgress(0);
+          finalImageUrl = await uploadGiftImage(editingGift.id, giftImageFile, (pct) => {
+            setGiftUploadProgress(pct);
+          });
         }
         await updateGiftCatalogItem(editingGift.id, profile.uid, {
           name: giftName,
@@ -524,13 +637,17 @@ export function AdminDashboardPage() {
           isPremiumOnly: giftPremiumOnly,
           active: giftActive,
         });
-        showToast(`Updated "${giftName.trim()}" (${priceNum} ★).`, 'success');
+        showToast(`Updated "${giftName.trim()}" (${priceNum.toLocaleString()} ★).`, 'success');
       } else {
-        const tempId = randomId('gft');
+        const giftId = randomId('gft');
         if (giftImageFile) {
-          finalImageUrl = await uploadGiftImage(tempId, giftImageFile);
+          setGiftUploadProgress(0);
+          finalImageUrl = await uploadGiftImage(giftId, giftImageFile, (pct) => {
+            setGiftUploadProgress(pct);
+          });
         }
         await createGiftCatalogItem({
+          id: giftId,
           adminUid: profile.uid,
           name: giftName,
           description: giftDesc,
@@ -544,10 +661,15 @@ export function AdminDashboardPage() {
         });
         showToast(`Added "${giftName.trim()}" to marketplace!`, 'success');
       }
+      setGiftImageFile(null);
+      setGiftUploadProgress(null);
       setGiftModalOpen(false);
       void loadAll();
     } catch (err) {
-      showToast(extractErrorMessage(err), 'error');
+      const msg = extractErrorMessage(err);
+      setGiftUploadProgress(null);
+      setGiftFormError(msg);
+      showToast(msg, 'error');
     } finally {
       setSavingGift(false);
     }
@@ -559,6 +681,7 @@ export function AdminDashboardPage() {
   const tabs: { id: AdminTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'star_requests', label: `Star Requests (${pendingStarCount})` },
+    { id: 'stars_manage', label: 'Stars Management' },
     { id: 'gifts', label: `Gift Management (${catalog.length})` },
     { id: 'access', label: `User Access (${removedUsersCount})` },
     { id: 'users', label: `Users (${users.length})` },
@@ -647,9 +770,13 @@ export function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await seedGiftCatalogIfAdmin(profile?.uid);
-                      showToast('12 collectible gifts published to Firestore!', 'success');
-                      void loadAll();
+                      try {
+                        await seedGiftCatalogIfAdmin(profile?.uid);
+                        showToast('12 collectible gifts published to Firestore!', 'success');
+                        void loadAll();
+                      } catch (err) {
+                        showToast(extractErrorMessage(err), 'error');
+                      }
                     }}
                     className="px-4 py-2.5 rounded-xl ember-gradient text-xs font-semibold text-white whitespace-nowrap inline-flex items-center gap-1.5"
                   >
@@ -904,6 +1031,309 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {/* STARS MANAGEMENT */}
+          {tab === 'stars_manage' && (() => {
+            const currentBal = selectedStarsUser
+              ? Math.max(0, Math.floor(Number(walletsMap[selectedStarsUser.uid]?.starsBalance || 0)))
+              : 0;
+            const parsedAmt = Math.floor(Number(starsAmountInput));
+            const validAmt = Number.isFinite(parsedAmt) && parsedAmt > 0 && parsedAmt <= 10000000;
+            const nextBal =
+              starsAction === 'increase' ? currentBal + (validAmt ? parsedAmt : 0) : currentBal - (validAmt ? parsedAmt : 0);
+            const wouldGoNegative = starsAction === 'decrease' && validAmt && parsedAmt > currentBal;
+
+            return (
+              <div className="space-y-6">
+                <div className="grid lg:grid-cols-[1fr_1.1fr] gap-5">
+                  {/* Search & Select User */}
+                  <div className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-4">
+                    <div>
+                      <h2 className="text-base font-semibold text-white">Select User</h2>
+                      <p className="text-xs text-zinc-400">
+                        Search by username, display name, or UID to inspect and adjust their live Stars balance.
+                      </p>
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={starsSearch}
+                        onChange={(e) => setStarsSearch(e.target.value)}
+                        placeholder="Search username, display name, or UID..."
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                      />
+                    </div>
+
+                    <div className="max-h-[360px] overflow-y-auto space-y-1.5 pr-1">
+                      {starsFilteredUsers.length === 0 ? (
+                        <p className="text-xs text-zinc-500 text-center py-6">No matching users found.</p>
+                      ) : (
+                        starsFilteredUsers.map((u) => {
+                          const bal = Math.max(0, Math.floor(Number(walletsMap[u.uid]?.starsBalance || 0)));
+                          const isSelected = selectedStarsUid === u.uid;
+                          return (
+                            <button
+                              key={u.uid}
+                              type="button"
+                              onClick={() => {
+                                setSelectedStarsUid(u.uid);
+                                setStarsAmountInput('');
+                                setStarsReasonInput('');
+                              }}
+                              className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#FF6A00]/12 border-[#FF6A00]/60'
+                                  : 'bg-[#0a0a0a] border-white/8 hover:border-white/20'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Avatar src={u.photoURL} name={u.displayName} size="sm" />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-white truncate">{u.displayName}</p>
+                                  <p className="text-[11px] text-zinc-500 truncate">@{u.username}</p>
+                                </div>
+                              </div>
+                              <span className="font-mono text-xs font-semibold text-[#FF6A00] tabular-nums shrink-0">
+                                {bal.toLocaleString()} ★
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Increase / Decrease Control Panel */}
+                  <div className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-5">
+                    <div>
+                      <h2 className="text-base font-semibold text-white">Adjust Stars Balance</h2>
+                      <p className="text-xs text-zinc-400">
+                        All changes run inside an atomic Firebase transaction, cannot go negative, and are permanently logged.
+                      </p>
+                    </div>
+
+                    {!selectedStarsUser ? (
+                      <div className="rounded-xl bg-[#0a0a0a] border border-dashed border-white/15 p-8 text-center space-y-2">
+                        <Star className="w-7 h-7 text-zinc-600 mx-auto" />
+                        <p className="text-sm text-zinc-300">Select a user on the left</p>
+                        <p className="text-xs text-zinc-500">
+                          You can view their current balance and increase or decrease Stars here.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="p-4 rounded-xl bg-[#0a0a0a] border border-white/10 flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Avatar src={selectedStarsUser.photoURL} name={selectedStarsUser.displayName} size="md" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-sm font-semibold text-white truncate">{selectedStarsUser.displayName}</p>
+                                <UserBadges isVerified={selectedStarsUser.isVerified} isPremium={selectedStarsUser.isPremium} />
+                              </div>
+                              <p className="text-xs text-zinc-400">@{selectedStarsUser.username}</p>
+                              <p className="text-[10px] text-zinc-500 font-mono truncate">UID: {selectedStarsUser.uid}</p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-[11px] text-zinc-500">Current Balance</p>
+                            <p className="text-xl font-bold text-[#FF6A00] font-mono tabular-nums">
+                              {currentBal.toLocaleString()} ★
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Action Toggle */}
+                        <div className="grid grid-cols-2 gap-2 p-1 bg-[#0a0a0a] border border-white/10 rounded-xl">
+                          <button
+                            type="button"
+                            onClick={() => setStarsAction('increase')}
+                            className={`py-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                              starsAction === 'increase'
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            <Plus className="w-4 h-4" />
+                            Increase Stars
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStarsAction('decrease')}
+                            className={`py-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                              starsAction === 'decrease'
+                                ? 'bg-[#FF3030] text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            <Minus className="w-4 h-4" />
+                            Decrease Stars
+                          </button>
+                        </div>
+
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <label htmlFor="adj-amount" className="text-xs text-zinc-300">
+                              {starsAction === 'increase' ? 'Stars to Add' : 'Stars to Deduct'}
+                            </label>
+                            <input
+                              id="adj-amount"
+                              type="number"
+                              min={1}
+                              max={10000000}
+                              step={1}
+                              value={starsAmountInput}
+                              onChange={(e) => setStarsAmountInput(e.target.value)}
+                              placeholder="e.g. 500"
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label htmlFor="adj-reason" className="text-xs text-zinc-300">
+                              Reason / Note (optional)
+                            </label>
+                            <input
+                              id="adj-reason"
+                              type="text"
+                              maxLength={60}
+                              value={starsReasonInput}
+                              onChange={(e) => setStarsReasonInput(e.target.value)}
+                              placeholder={
+                                starsAction === 'increase' ? 'Bonus, refund, correction...' : 'Chargeback, reversal, correction...'
+                              }
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Preview */}
+                        {validAmt && (
+                          <div
+                            className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 text-xs ${
+                              wouldGoNegative
+                                ? 'bg-[#FF3030]/10 border-[#FF3030]/35 text-[#FF8A8A]'
+                                : 'bg-[#0a0a0a] border-white/10 text-zinc-300'
+                            }`}
+                          >
+                            <span>
+                              {wouldGoNegative
+                                ? `Cannot deduct ${parsedAmt.toLocaleString()} Stars — balance would become negative.`
+                                : 'Balance preview after update:'}
+                            </span>
+                            {!wouldGoNegative && (
+                              <span className="font-mono font-semibold tabular-nums shrink-0">
+                                {currentBal.toLocaleString()} ★ →{' '}
+                                <span className={starsAction === 'increase' ? 'text-emerald-400' : 'text-[#FF6A00]'}>
+                                  {nextBal.toLocaleString()} ★
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={adjustingStars || !validAmt || wouldGoNegative}
+                          onClick={() => {
+                            if (!validAmt || wouldGoNegative) return;
+                            const actionLabel = starsAction === 'increase' ? 'Increase' : 'Decrease';
+                            setConfirmState({
+                              title: `${actionLabel} @${selectedStarsUser.username}'s Stars?`,
+                              description: `${
+                                starsAction === 'increase' ? 'Add' : 'Deduct'
+                              } ${parsedAmt.toLocaleString()} Stars ${
+                                starsAction === 'increase' ? 'to' : 'from'
+                              } @${selectedStarsUser.username}. Current balance: ${currentBal.toLocaleString()} ★ → New balance: ${nextBal.toLocaleString()} ★.${
+                                starsReasonInput.trim() ? ` Note: "${starsReasonInput.trim()}"` : ''
+                              }`,
+                              confirmLabel:
+                                starsAction === 'increase'
+                                  ? `Add ${parsedAmt.toLocaleString()} ★`
+                                  : `Confirm Deduct ${parsedAmt.toLocaleString()} ★`,
+                              onConfirm: async () => {
+                                setConfirmState(null);
+                                await executeStarAdjustment(
+                                  selectedStarsUser,
+                                  starsAction,
+                                  parsedAmt,
+                                  starsReasonInput
+                                );
+                              },
+                            });
+                          }}
+                          className={`w-full py-2.5 rounded-xl text-sm font-semibold text-white inline-flex items-center justify-center gap-2 disabled:opacity-40 ${
+                            starsAction === 'increase'
+                              ? 'bg-emerald-600 hover:bg-emerald-500'
+                              : 'bg-[#FF3030] hover:opacity-90'
+                          }`}
+                        >
+                          {starsAction === 'increase' ? <Plus className="w-4 h-4" /> : <Minus className="w-4 h-4" />}
+                          {adjustingStars
+                            ? 'Updating Balance...'
+                            : starsAction === 'increase'
+                            ? 'Increase Stars'
+                            : 'Decrease Stars'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Admin Stars Adjustment History */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white">
+                      Admin Stars Adjustment History ({adminAdjustHistory.length})
+                    </h3>
+                  </div>
+                  <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                    {adminAdjustHistory.length === 0 ? (
+                      <p className="p-8 text-center text-sm text-zinc-400">
+                        No manual Stars adjustments recorded yet.
+                      </p>
+                    ) : (
+                      adminAdjustHistory.slice(0, 50).map((t) => {
+                        const usr = userMap.get(t.userId);
+                        const isCredit = t.direction === 'credit';
+                        return (
+                          <div key={t.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${
+                                    isCredit
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : 'bg-[#FF3030]/15 text-[#FF6666]'
+                                  }`}
+                                >
+                                  {isCredit ? 'Increased' : 'Decreased'}
+                                </span>
+                                <span className="font-medium text-white truncate">
+                                  {usr ? `@${usr.username}` : t.userId}
+                                </span>
+                                <span className="text-xs text-zinc-400 truncate">· {t.giftName || 'Admin Adjustment'}</span>
+                              </div>
+                              <p className="text-[11px] text-zinc-500 font-mono truncate">
+                                User UID: {t.userId} · Admin ID: {t.counterpartyId || 'admin'} · {formatRelativeTime(t.createdAt)}
+                              </p>
+                            </div>
+                            <span
+                              className={`font-mono font-bold tabular-nums shrink-0 ${
+                                isCredit ? 'text-emerald-400' : 'text-[#FF5555]'
+                              }`}
+                            >
+                              {isCredit ? '+' : '-'}{t.amount.toLocaleString()} ★
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* GIFT MANAGEMENT */}
           {tab === 'gifts' && (
             <div className="space-y-4">
@@ -920,9 +1350,13 @@ export function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await seedGiftCatalogIfAdmin(profile?.uid);
-                      showToast('Official 12-gift catalog synced to Firestore.', 'success');
-                      void loadAll();
+                      try {
+                        await seedGiftCatalogIfAdmin(profile?.uid);
+                        showToast('Official 12-gift catalog synced to Firestore.', 'success');
+                        void loadAll();
+                      } catch (err) {
+                        showToast(extractErrorMessage(err), 'error');
+                      }
                     }}
                     className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
                   >
@@ -1206,7 +1640,12 @@ export function AdminDashboardPage() {
                           <UserBadges isVerified={u.isVerified} isPremium={u.isPremium} />
                           {u.isSuspended && <span className="text-[11px] text-[#FF4D4D] ml-1">Removed</span>}
                         </div>
-                        <p className="text-xs text-zinc-500">@{u.username}</p>
+                        <p className="text-xs text-zinc-500">
+                          @{u.username} ·{' '}
+                          <span className="font-mono text-[#FF6A00] tabular-nums">
+                            {Math.max(0, Math.floor(Number(walletsMap[u.uid]?.starsBalance || 0))).toLocaleString()} ★
+                          </span>
+                        </p>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1228,11 +1667,25 @@ export function AdminDashboardPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void grantStars(u, 1000)}
+                        onClick={() => requestQuickStarsGrant(u, 1000)}
                         className="px-3 py-1.5 rounded-lg bg-white/8 text-zinc-200 text-xs font-medium inline-flex items-center gap-1"
                       >
                         <Star className="w-3.5 h-3.5 text-[#FF6A00]" />
                         +1,000 Stars
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedStarsUid(u.uid);
+                          setStarsAction('decrease');
+                          setStarsAmountInput('');
+                          setStarsReasonInput('');
+                          setTab('stars_manage');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#FF3030]/15 hover:bg-[#FF3030]/25 text-[#FF6666] text-xs font-medium inline-flex items-center gap-1"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                        Manage Stars
                       </button>
                     </div>
                   </div>
@@ -1533,7 +1986,8 @@ export function AdminDashboardPage() {
                           <p className="font-medium text-white truncate">{t.giftName || t.type}</p>
                           <p className="text-xs text-zinc-500 truncate">
                             {usr ? `@${usr.username}` : t.userId.slice(0, 14)} ·{' '}
-                            <span className="capitalize">{t.type.replace(/_/g, ' ')}</span> ·{' '}
+                            <span className="capitalize">{t.type.replace(/_/g, ' ')}</span>
+                            {t.type === 'admin_adjust' && t.counterpartyId ? ` · Admin ID: ${t.counterpartyId}` : ''} ·{' '}
                             {formatRelativeTime(t.createdAt)}
                           </p>
                         </div>
@@ -1595,18 +2049,51 @@ export function AdminDashboardPage() {
             </div>
 
             <div className="flex items-center gap-4 p-3 rounded-xl bg-[#0a0a0a] border border-white/8">
-              <GiftVisual
-                imageKey={giftImageKey}
-                imageUrl={giftImageUrl}
-                name={giftName || 'Preview'}
-                className="w-16 h-16 rounded-xl shrink-0"
-              />
-              <div className="text-xs text-zinc-400">
-                <p className="font-medium text-white">{giftName || 'Gift preview'}</p>
+              {giftImagePreviewUrl ? (
+                <img
+                  src={giftImagePreviewUrl}
+                  alt={giftName || 'Selected gift preview'}
+                  className="w-16 h-16 rounded-xl object-cover shrink-0 border border-[#FF6A00]/60"
+                />
+              ) : (
+                <GiftVisual
+                  imageKey={giftImageKey}
+                  imageUrl={giftImageUrl}
+                  name={giftName || 'Preview'}
+                  className="w-16 h-16 rounded-xl shrink-0"
+                />
+              )}
+              <div className="text-xs text-zinc-400 min-w-0">
+                <p className="font-medium text-white truncate">{giftName || 'Gift preview'}</p>
                 <p className="text-[#FF6A00] font-mono font-semibold">{Number(giftPrice || 0).toLocaleString()} ★</p>
-                {giftImageFile && <p className="text-emerald-400 mt-0.5">Will upload: {giftImageFile.name}</p>}
+                {giftImageFile && (
+                  <p className="text-emerald-400 mt-0.5 truncate">
+                    Ready to upload: {giftImageFile.name} ({formatBytes(giftImageFile.size)})
+                  </p>
+                )}
               </div>
             </div>
+
+            {giftUploadProgress !== null && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>Uploading gift image...</span>
+                  <span className="font-mono tabular-nums text-[#FF6A00]">{giftUploadProgress}%</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full ember-gradient transition-all duration-200"
+                    style={{ width: `${giftUploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {giftFormError && (
+              <div className="rounded-xl bg-[#FF3030]/10 border border-[#FF3030]/35 px-3.5 py-2.5 text-xs text-[#FF8A8A] leading-relaxed">
+                {giftFormError}
+              </div>
+            )}
 
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -1691,18 +2178,37 @@ export function AdminDashboardPage() {
               <input
                 ref={giftFileRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
+                accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
                 onChange={handleGiftFileSelect}
                 className="hidden"
               />
-              <button
-                type="button"
-                onClick={() => giftFileRef.current?.click()}
-                className="w-full px-3 py-2.5 rounded-xl border border-dashed border-white/20 hover:border-[#FF6A00]/60 bg-[#0a0a0a] text-xs text-zinc-300 flex items-center justify-center gap-2"
-              >
-                <Upload className="w-4 h-4 text-[#FF6A00]" />
-                {giftImageFile ? giftImageFile.name : 'Upload gift image (JPG, PNG, WebP, GIF, max 5 MB)'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingGift}
+                  onClick={() => giftFileRef.current?.click()}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-dashed border-white/20 hover:border-[#FF6A00]/60 bg-[#0a0a0a] text-xs text-zinc-300 flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4 text-[#FF6A00]" />
+                  {giftImageFile ? giftImageFile.name : 'Upload gift image (JPG, PNG, WebP, GIF, max 5 MB)'}
+                </button>
+                {giftImageFile && (
+                  <button
+                    type="button"
+                    disabled={savingGift}
+                    onClick={() => {
+                      setGiftImageFile(null);
+                      setGiftFormError('');
+                      if (giftFileRef.current) giftFileRef.current.value = '';
+                    }}
+                    className="p-2.5 rounded-xl bg-white/8 hover:bg-white/15 text-zinc-300"
+                    title="Clear selected file"
+                    aria-label="Clear selected file"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
               <input
                 type="url"
                 value={giftImageUrl}
@@ -1736,8 +2242,14 @@ export function AdminDashboardPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setGiftModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300"
+                disabled={savingGift}
+                onClick={() => {
+                  setGiftImageFile(null);
+                  setGiftUploadProgress(null);
+                  setGiftFormError('');
+                  setGiftModalOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1746,7 +2258,13 @@ export function AdminDashboardPage() {
                 disabled={savingGift}
                 className="px-5 py-2 rounded-xl ember-gradient text-sm font-semibold text-white disabled:opacity-50"
               >
-                {savingGift ? 'Saving...' : editingGift ? 'Save Changes' : 'Add Gift'}
+                {savingGift
+                  ? giftUploadProgress !== null && giftUploadProgress < 100
+                    ? `Uploading ${giftUploadProgress}%...`
+                    : 'Saving...'
+                  : editingGift
+                  ? 'Save Changes'
+                  : 'Add Gift'}
               </button>
             </div>
           </form>
