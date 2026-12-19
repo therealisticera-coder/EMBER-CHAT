@@ -5,13 +5,14 @@ import {
   deleteField,
   doc,
   increment,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
-import type { ChannelPost, GroupMessage, UserProfile } from '../types';
+import type { ChannelPost, GroupMessage, PollData, UserProfile } from '../types';
 import { randomId, USERNAME_REGEX } from '../utils/format';
 import { createNotification } from './notifications';
 
@@ -331,5 +332,188 @@ export async function deleteChannel(channelId: string) {
     await deleteDoc(doc(db, 'channels', channelId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `channels/${channelId}`);
+  }
+}
+
+// --- POLLS (GROUPS & CHANNELS) ---
+
+export interface NewPollPayload {
+  question: string;
+  options: string[];
+  multiChoice: boolean;
+  anonymous: boolean;
+  closesAtMs: number;
+}
+
+function buildPollData(input: NewPollPayload): PollData {
+  const question = input.question.trim().slice(0, 240);
+  if (!question) throw new Error('Poll question is required.');
+  const cleanOptions = input.options
+    .map((o) => o.trim().slice(0, 120))
+    .filter(Boolean)
+    .slice(0, 10);
+  if (cleanOptions.length < 2) throw new Error('Add at least two poll options.');
+
+  const options = cleanOptions.map((text, idx) => ({ id: `opt_${idx + 1}`, text }));
+  const counts: Record<string, number> = {};
+  options.forEach((o) => {
+    counts[o.id] = 0;
+  });
+
+  return {
+    question,
+    options,
+    multiChoice: input.multiChoice,
+    anonymous: input.anonymous,
+    closesAtMs: input.closesAtMs > 0 ? Math.floor(input.closesAtMs) : 0,
+    counts,
+    totalVotes: 0,
+  };
+}
+
+export async function createGroupPoll(groupId: string, sender: UserProfile, payload: NewPollPayload) {
+  const poll = buildPollData(payload);
+  const messageId = randomId('gmsg');
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'groups', groupId, 'messages', messageId), {
+      id: messageId,
+      groupId,
+      senderId: sender.uid,
+      senderName: sender.displayName.slice(0, 60),
+      senderUsername: sender.username.slice(0, 30),
+      type: 'poll',
+      text: `Poll: ${poll.question}`,
+      replyToId: '',
+      replyToText: '',
+      reactions: {},
+      mentions: [],
+      pinned: false,
+      unsent: false,
+      poll,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'groups', groupId), {
+      lastMessageText: `Poll: ${poll.question}`.slice(0, 240),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `groups/${groupId}/messages/${messageId}`);
+  }
+}
+
+export async function createChannelPoll(channelId: string, author: UserProfile, payload: NewPollPayload) {
+  const poll = buildPollData(payload);
+  const postId = randomId('post');
+  try {
+    await setDoc(doc(db, 'channels', channelId, 'posts', postId), {
+      id: postId,
+      channelId,
+      authorId: author.uid,
+      authorName: author.displayName.slice(0, 60),
+      text: `Poll: ${poll.question}`,
+      mediaUrl: '',
+      pinned: false,
+      reactions: {},
+      poll,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `channels/${channelId}/posts/${postId}`);
+  }
+}
+
+async function applyPollVote(
+  parentRef: ReturnType<typeof doc>,
+  voteRef: ReturnType<typeof doc>,
+  voter: UserProfile,
+  nextOptionIds: string[]
+) {
+  await runTransaction(db, async (tx) => {
+    const [parentSnap, voteSnap] = await Promise.all([tx.get(parentRef), tx.get(voteRef)]);
+    if (!parentSnap.exists()) throw new Error('Poll not found.');
+    const poll = parentSnap.data().poll as PollData | undefined;
+    if (!poll) throw new Error('This item does not contain a poll.');
+    if (poll.closesAtMs > 0 && Date.now() > poll.closesAtMs) {
+      throw new Error('This poll has closed.');
+    }
+
+    const validIds = new Set(poll.options.map((o) => o.id));
+    const sanitizedNext = Array.from(new Set(nextOptionIds.filter((id) => validIds.has(id))));
+    const finalSelection = poll.multiChoice ? sanitizedNext : sanitizedNext.slice(0, 1);
+
+    const prevSelection: string[] = voteSnap.exists()
+      ? (voteSnap.data().optionIds as string[]) || []
+      : [];
+
+    const nextCounts: Record<string, number> = { ...(poll.counts || {}) };
+    prevSelection.forEach((id) => {
+      nextCounts[id] = Math.max(0, Number(nextCounts[id] || 0) - 1);
+    });
+    finalSelection.forEach((id) => {
+      nextCounts[id] = Number(nextCounts[id] || 0) + 1;
+    });
+
+    const hadVoted = prevSelection.length > 0;
+    const nowVoting = finalSelection.length > 0;
+    let nextTotal = Number(poll.totalVotes || 0);
+    if (!hadVoted && nowVoting) nextTotal += 1;
+    if (hadVoted && !nowVoting) nextTotal = Math.max(0, nextTotal - 1);
+
+    tx.update(parentRef, {
+      poll: {
+        question: poll.question,
+        options: poll.options,
+        multiChoice: poll.multiChoice,
+        anonymous: poll.anonymous,
+        closesAtMs: poll.closesAtMs,
+        counts: nextCounts,
+        totalVotes: nextTotal,
+      },
+      updatedAt: serverTimestamp(),
+    });
+
+    tx.set(voteRef, {
+      uid: voter.uid,
+      displayName: voter.displayName.slice(0, 60),
+      username: voter.username.slice(0, 30),
+      optionIds: finalSelection,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function voteGroupPoll(groupId: string, messageId: string, voter: UserProfile, optionIds: string[]) {
+  try {
+    await applyPollVote(
+      doc(db, 'groups', groupId, 'messages', messageId),
+      doc(db, 'groups', groupId, 'messages', messageId, 'pollVotes', voter.uid),
+      voter,
+      optionIds
+    );
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('closed') || err.message.includes('Poll'))) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `groups/${groupId}/messages/${messageId}/pollVotes/${voter.uid}`);
+  }
+}
+
+export async function voteChannelPoll(channelId: string, postId: string, voter: UserProfile, optionIds: string[]) {
+  try {
+    await applyPollVote(
+      doc(db, 'channels', channelId, 'posts', postId),
+      doc(db, 'channels', channelId, 'posts', postId, 'pollVotes', voter.uid),
+      voter,
+      optionIds
+    );
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('closed') || err.message.includes('Poll'))) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `channels/${channelId}/posts/${postId}/pollVotes/${voter.uid}`);
   }
 }

@@ -1005,6 +1005,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
                             <div className="flex flex-col items-center gap-2 py-1 min-w-[160px] animate-gift-pop">
                               <GiftVisual
                                 imageKey={m.giftPayload.imageKey || 'gift_box'}
+                                imageUrl={m.giftPayload.imageUrl}
                                 name={m.giftPayload.giftName || 'Gift'}
                                 className="w-28 h-28 rounded-xl"
                               />
@@ -1154,7 +1155,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
                                 }}
                                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#FF4D4D] hover:bg-[#FF3030]/10"
                               >
-                                <Undo2 className="w-3.5 h-3.5" /> Unsend for all
+                                <Undo2 className="w-3.5 h-3.5" /> Unsend for everyone
                               </button>
                             )}
                           </div>
@@ -1265,11 +1266,11 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
               </button>
             </div>
             <div className="overflow-y-auto space-y-2 flex-1">
-              {allUsers.filter((u) => u.uid !== uid).length === 0 ? (
+              {allUsers.filter((u) => u.uid !== uid && !u.isSuspended).length === 0 ? (
                 <p className="text-sm text-zinc-400 text-center py-8">No other members have joined yet.</p>
               ) : (
                 allUsers
-                  .filter((u) => u.uid !== uid)
+                  .filter((u) => u.uid !== uid && !u.isSuspended)
                   .map((u) => (
                     <button
                       key={u.uid}
@@ -1302,7 +1303,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
             </div>
             <div className="overflow-y-auto space-y-2 flex-1">
               {allUsers
-                .filter((u) => u.uid !== uid)
+                .filter((u) => u.uid !== uid && !u.isSuspended)
                 .map((u) => (
                   <button
                     key={u.uid}

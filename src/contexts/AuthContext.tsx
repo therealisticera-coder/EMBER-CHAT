@@ -19,17 +19,23 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
+  query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, OWNER_EMAIL, testConnection } from '../firebase/config';
 import type { UserPrivate, UserProfile, Wallet } from '../types';
-import { randomId, USERNAME_REGEX } from '../utils/format';
+import { USERNAME_REGEX } from '../utils/format';
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -280,24 +286,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       batch.set(doc(db, 'wallets', user.uid), {
         uid: user.uid,
-        starsBalance: 5000,
+        starsBalance: 0,
         totalSent: 0,
         totalReceived: 0,
-        initialDemoGranted: true,
+        initialDemoGranted: false,
         updatedAt: serverTimestamp(),
-      });
-
-      const txId = randomId('tx_grant');
-      batch.set(doc(db, 'starTransactions', txId), {
-        id: txId,
-        type: 'demo_grant',
-        userId: user.uid,
-        counterpartyId: 'system',
-        giftId: '',
-        giftName: 'Welcome DEMO STARS',
-        amount: 5000,
-        direction: 'credit',
-        createdAt: serverTimestamp(),
       });
 
       await batch.commit();
@@ -319,17 +312,112 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const deleteAccount = useCallback(async () => {
     const user = auth.currentUser;
     if (!user) return;
+    const myUid = user.uid;
+
+    // 1. Clean up follow relationships and decrement affected peer counts safely
+    try {
+      const [outFollows, inFollows] = await Promise.all([
+        getDocs(query(collection(db, 'follows'), where('followerId', '==', myUid))),
+        getDocs(query(collection(db, 'follows'), where('targetId', '==', myUid))),
+      ]);
+
+      for (const fDoc of outFollows.docs) {
+        const data = fDoc.data();
+        const targetId = String(data.targetId || '');
+        const wasActive = data.status === 'active';
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(fDoc.ref);
+          if (!snap.exists()) return;
+          if (wasActive && targetId) {
+            const peerRef = doc(db, 'users', targetId);
+            const peerSnap = await tx.get(peerRef);
+            if (peerSnap.exists()) {
+              const cur = Math.max(0, Number(peerSnap.data().followersCount || 0));
+              if (cur > 0) {
+                tx.update(peerRef, { followersCount: cur - 1, updatedAt: serverTimestamp() });
+              }
+            }
+          }
+          tx.delete(fDoc.ref);
+        }).catch(() => {});
+      }
+
+      for (const fDoc of inFollows.docs) {
+        const data = fDoc.data();
+        const followerId = String(data.followerId || '');
+        const wasActive = data.status === 'active';
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(fDoc.ref);
+          if (!snap.exists()) return;
+          if (wasActive && followerId) {
+            const peerRef = doc(db, 'users', followerId);
+            const peerSnap = await tx.get(peerRef);
+            if (peerSnap.exists()) {
+              const cur = Math.max(0, Number(peerSnap.data().followingCount || 0));
+              if (cur > 0) {
+                tx.update(peerRef, { followingCount: cur - 1, updatedAt: serverTimestamp() });
+              }
+            }
+          }
+          tx.delete(fDoc.ref);
+        }).catch(() => {});
+      }
+    } catch {
+      // continue cleanup
+    }
+
+    // 2. Clean up mutual friendships and decrement peer friendsCount safely
+    try {
+      const frSnap = await getDocs(query(collection(db, 'friendships'), where('members', 'array-contains', myUid)));
+      for (const frDoc of frSnap.docs) {
+        const members = (frDoc.data().members as string[]) || [];
+        const peerUid = members.find((m) => m !== myUid);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(frDoc.ref);
+          if (!snap.exists()) return;
+          if (peerUid) {
+            const peerRef = doc(db, 'users', peerUid);
+            const peerSnap = await tx.get(peerRef);
+            if (peerSnap.exists()) {
+              const cur = Math.max(0, Number(peerSnap.data().friendsCount || 0));
+              if (cur > 0) {
+                tx.update(peerRef, { friendsCount: cur - 1, updatedAt: serverTimestamp() });
+              }
+            }
+          }
+          tx.delete(frDoc.ref);
+        }).catch(() => {});
+      }
+    } catch {
+      // continue cleanup
+    }
+
+    // 3. Clean up friend requests & blocks
+    try {
+      const [frOut, frIn, blkOut, blkIn] = await Promise.all([
+        getDocs(query(collection(db, 'friendRequests'), where('fromUid', '==', myUid))),
+        getDocs(query(collection(db, 'friendRequests'), where('toUid', '==', myUid))),
+        getDocs(query(collection(db, 'blocks'), where('blockerId', '==', myUid))),
+        getDocs(query(collection(db, 'blocks'), where('blockedId', '==', myUid))),
+      ]);
+      const deletes = [...frOut.docs, ...frIn.docs, ...blkOut.docs, ...blkIn.docs];
+      await Promise.all(deletes.map((d) => deleteDoc(d.ref).catch(() => {})));
+    } catch {
+      // continue cleanup
+    }
+
+    // 4. Delete username claim, private settings, and public user profile
     if (profile) {
       const batch = writeBatch(db);
       batch.delete(doc(db, 'usernames', profile.usernameLower));
-      batch.delete(doc(db, 'usersPrivate', user.uid));
-      batch.delete(doc(db, 'users', user.uid));
+      batch.delete(doc(db, 'usersPrivate', myUid));
+      batch.delete(doc(db, 'users', myUid));
       await batch.commit().catch(() => {});
     }
     await deleteUser(user);
   }, [profile]);
 
-  // Ensure wallet doc exists if an older profile missed it
+  // Ensure wallet doc exists if an older profile missed it (always starts at 0 Stars)
   useEffect(() => {
     if (!uid || !emailVerified || !profile || wallet !== null) return;
     const ensure = async () => {
@@ -337,10 +425,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!wSnap.exists()) {
         await setDoc(doc(db, 'wallets', uid), {
           uid,
-          starsBalance: 5000,
+          starsBalance: 0,
           totalSent: 0,
           totalReceived: 0,
-          initialDemoGranted: true,
+          initialDemoGranted: false,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
       }

@@ -392,7 +392,12 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                 key={g.id}
                 className="group bg-[#111111] border border-white/8 rounded-2xl overflow-hidden flex flex-col"
               >
-                <GiftVisual imageKey={g.imageKey} name={g.giftName} className="aspect-square w-full" />
+                <GiftVisual
+                  imageKey={g.imageKey}
+                  imageUrl={g.imageUrl}
+                  name={g.giftName}
+                  className="aspect-square w-full"
+                />
                 <div className="p-3 space-y-1">
                   <p className="text-sm font-semibold text-white truncate">{g.giftName}</p>
                   <p className="text-xs text-zinc-500 truncate">

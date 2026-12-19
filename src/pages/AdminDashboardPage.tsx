@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   collection,
   deleteDoc,
@@ -14,33 +14,89 @@ import {
 import {
   BadgeCheck,
   Check,
+  Edit3,
+  ExternalLink,
+  Eye,
   Flame,
   Gift,
   Plus,
   Search,
   Shield,
+  ShieldCheck,
+  ShieldOff,
   Star,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { db, OWNER_HANDLE } from '../firebase/config';
 import { Avatar, UserBadges } from '../components/Avatar';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { seedGiftCatalogIfAdmin } from '../services/gifts';
+import {
+  approveStarPurchaseRequest,
+  createGiftCatalogItem,
+  deleteGiftCatalogItem,
+  rejectStarPurchaseRequest,
+  seedGiftCatalogIfAdmin,
+  updateGiftCatalogItem,
+  uploadGiftImage,
+} from '../services/gifts';
 import { createNotification } from '../services/notifications';
 import type {
   ChannelRecord,
   GiftCatalogItem,
+  GiftCategory,
+  GiftRarity,
   GroupRecord,
   ReportRecord,
+  StarPurchaseRequest,
   StarTransaction,
   StatusRequest,
+  UserGift,
   UserProfile,
 } from '../types';
-import { extractErrorMessage, formatRelativeTime, randomId } from '../utils/format';
+import {
+  extractErrorMessage,
+  formatRelativeTime,
+  randomId,
+  safeUrl,
+  tsToMs,
+} from '../utils/format';
+import { CATEGORY_LABELS } from '../utils/giftCatalog';
 
-type AdminTab = 'overview' | 'users' | 'premium' | 'verified' | 'reports' | 'groups' | 'channels' | 'gifts' | 'transactions';
+type AdminTab =
+  | 'overview'
+  | 'star_requests'
+  | 'gifts'
+  | 'access'
+  | 'users'
+  | 'premium'
+  | 'verified'
+  | 'reports'
+  | 'groups'
+  | 'channels'
+  | 'gift_history'
+  | 'transactions';
+
+const IMAGE_KEY_OPTIONS = [
+  'gift_box',
+  'heart_ribbon',
+  'teddy_bear',
+  'red_rose',
+  'birthday_cake',
+  'flower_bouquet',
+  'rocket',
+  'trophy',
+  'diamond_ring',
+  'blue_diamond',
+  'celebration_bottle',
+  'chill_flame_crown',
+];
+
+const PAGE_SIZE = 20;
 
 export function AdminDashboardPage() {
   const { isAdmin, profile } = useAuth();
@@ -48,37 +104,110 @@ export function AdminDashboardPage() {
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [premReqs, setPremReqs] = useState<StatusRequest[]>([]);
   const [verReqs, setVerReqs] = useState<StatusRequest[]>([]);
+  const [starReqs, setStarReqs] = useState<StarPurchaseRequest[]>([]);
   const [reports, setReports] = useState<ReportRecord[]>([]);
   const [groups, setGroups] = useState<GroupRecord[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const [catalog, setCatalog] = useState<GiftCatalogItem[]>([]);
+  const [giftHistory, setGiftHistory] = useState<UserGift[]>([]);
   const [txs, setTxs] = useState<StarTransaction[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  // Star Requests UI state
+  const [starReqFilter, setStarReqFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('pending');
+  const [creditInputs, setCreditInputs] = useState<Record<string, string>>({});
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [previewProof, setPreviewProof] = useState<{ url: string; title: string } | null>(null);
+  const [busyReqId, setBusyReqId] = useState<string | null>(null);
+
+  // Gift Management UI state
+  const [giftCategoryFilter, setGiftCategoryFilter] = useState<'all' | GiftCategory>('all');
+  const [giftModalOpen, setGiftModalOpen] = useState(false);
+  const [editingGift, setEditingGift] = useState<GiftCatalogItem | null>(null);
+  const [giftName, setGiftName] = useState('');
+  const [giftDesc, setGiftDesc] = useState('');
+  const [giftPrice, setGiftPrice] = useState('100');
+  const [giftCategory, setGiftCategory] = useState<GiftCategory>('classic');
+  const [giftRarity, setGiftRarity] = useState<GiftRarity>('common');
+  const [giftImageKey, setGiftImageKey] = useState('gift_box');
+  const [giftImageUrl, setGiftImageUrl] = useState('');
+  const [giftImageFile, setGiftImageFile] = useState<File | null>(null);
+  const [giftPremiumOnly, setGiftPremiumOnly] = useState(false);
+  const [giftActive, setGiftActive] = useState(true);
+  const [savingGift, setSavingGift] = useState(false);
+  const giftFileRef = useRef<HTMLInputElement | null>(null);
+
+  // User Access Management UI state
+  const [accessFilter, setAccessFilter] = useState<'all' | 'active' | 'removed'>('all');
+  const [suspendReasonTarget, setSuspendReasonTarget] = useState<UserProfile | null>(null);
+  const [suspendReason, setSuspendReason] = useState('');
+
+  // History & Transactions filters/pagination
+  const [ghSort, setGhSort] = useState<'newest' | 'oldest' | 'price_desc' | 'price_asc'>('newest');
+  const [ghPage, setGhPage] = useState(1);
+  const [txTypeFilter, setTxTypeFilter] = useState<'all' | StarTransaction['type']>('all');
+  const [txDirFilter, setTxDirFilter] = useState<'all' | 'credit' | 'debit'>('all');
+  const [txSort, setTxSort] = useState<'newest' | 'oldest' | 'amount_desc'>('newest');
+  const [txPage, setTxPage] = useState(1);
+
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [uS, pS, vS, rS, gS, cS, catS, tS] = await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(200))),
-        getDocs(query(collection(db, 'premiumRequests'), limit(100))),
-        getDocs(query(collection(db, 'verificationRequests'), limit(100))),
-        getDocs(query(collection(db, 'reports'), limit(100))),
-        getDocs(query(collection(db, 'groups'), limit(100))),
-        getDocs(query(collection(db, 'channels'), limit(100))),
-        getDocs(query(collection(db, 'giftsCatalog'), limit(50))),
-        getDocs(query(collection(db, 'starTransactions'), limit(100))),
+      const [uS, pS, vS, sS, rS, gS, cS, catS, ugS, tS] = await Promise.all([
+        getDocs(query(collection(db, 'users'), limit(300))),
+        getDocs(query(collection(db, 'premiumRequests'), limit(150))),
+        getDocs(query(collection(db, 'verificationRequests'), limit(150))),
+        getDocs(query(collection(db, 'starPurchaseRequests'), limit(200))),
+        getDocs(query(collection(db, 'reports'), limit(150))),
+        getDocs(query(collection(db, 'groups'), limit(150))),
+        getDocs(query(collection(db, 'channels'), limit(150))),
+        getDocs(query(collection(db, 'giftsCatalog'), limit(100))),
+        getDocs(query(collection(db, 'userGifts'), limit(300))),
+        getDocs(query(collection(db, 'starTransactions'), limit(300))),
       ]);
       setUsers(uS.docs.map((d) => d.data() as UserProfile));
       setPremReqs(pS.docs.map((d) => d.data() as StatusRequest));
       setVerReqs(vS.docs.map((d) => d.data() as StatusRequest));
+      const sList = sS.docs
+        .map((d) => d.data() as StarPurchaseRequest)
+        .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt));
+      setStarReqs(sList);
+      setCreditInputs((prev) => {
+        const next = { ...prev };
+        sList.forEach((req) => {
+          if (next[req.id] === undefined) next[req.id] = String(req.requestedAmount);
+        });
+        return next;
+      });
       setReports(rS.docs.map((d) => d.data() as ReportRecord));
       setGroups(gS.docs.map((d) => d.data() as GroupRecord));
       setChannels(cS.docs.map((d) => d.data() as ChannelRecord));
-      setCatalog(catS.docs.map((d) => d.data() as GiftCatalogItem));
-      setTxs(tS.docs.map((d) => d.data() as StarTransaction));
+      setCatalog(
+        catS.docs
+          .map((d) => d.data() as GiftCatalogItem)
+          .sort((a, b) => a.price - b.price)
+      );
+      setGiftHistory(
+        ugS.docs
+          .map((d) => d.data() as UserGift)
+          .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
+      );
+      setTxs(
+        tS.docs
+          .map((d) => d.data() as StarTransaction)
+          .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
+      );
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     } finally {
@@ -89,6 +218,97 @@ export function AdminDashboardPage() {
   useEffect(() => {
     if (isAdmin) void loadAll();
   }, [isAdmin]);
+
+  useEffect(() => {
+    setGhPage(1);
+    setTxPage(1);
+  }, [search, txTypeFilter, txDirFilter, txSort, ghSort]);
+
+  const userMap = useMemo(() => new Map(users.map((u) => [u.uid, u])), [users]);
+
+  const filteredUsers = useMemo(() => {
+    const q = search.trim().toLowerCase().replace(/^@/, '');
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        u.usernameLower.includes(q) ||
+        u.displayName.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q)
+    );
+  }, [users, search]);
+
+  const accessUsers = useMemo(() => {
+    return filteredUsers.filter((u) => {
+      if (accessFilter === 'active') return !u.isSuspended;
+      if (accessFilter === 'removed') return Boolean(u.isSuspended);
+      return true;
+    });
+  }, [filteredUsers, accessFilter]);
+
+  const filteredStarReqs = useMemo(() => {
+    const q = search.trim().toLowerCase().replace(/^@/, '');
+    return starReqs.filter((r) => {
+      if (starReqFilter !== 'all' && r.status !== starReqFilter) return false;
+      if (!q) return true;
+      return (
+        r.username.toLowerCase().includes(q) ||
+        r.displayName.toLowerCase().includes(q) ||
+        r.userId.toLowerCase().includes(q)
+      );
+    });
+  }, [starReqs, starReqFilter, search]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return catalog.filter((g) => {
+      if (giftCategoryFilter !== 'all' && g.category !== giftCategoryFilter) return false;
+      if (!q) return true;
+      return (
+        g.name.toLowerCase().includes(q) ||
+        g.description.toLowerCase().includes(q) ||
+        g.category.toLowerCase().includes(q)
+      );
+    });
+  }, [catalog, giftCategoryFilter, search]);
+
+  const filteredGiftHistory = useMemo(() => {
+    const q = search.trim().toLowerCase().replace(/^@/, '');
+    const list = giftHistory.filter((g) => {
+      if (!q) return true;
+      return (
+        g.giftName.toLowerCase().includes(q) ||
+        g.senderUsername.toLowerCase().includes(q) ||
+        g.recipientUsername.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (ghSort === 'oldest') return tsToMs(a.createdAt) - tsToMs(b.createdAt);
+      if (ghSort === 'price_desc') return b.price - a.price;
+      if (ghSort === 'price_asc') return a.price - b.price;
+      return tsToMs(b.createdAt) - tsToMs(a.createdAt);
+    });
+  }, [giftHistory, search, ghSort]);
+
+  const filteredTxs = useMemo(() => {
+    const q = search.trim().toLowerCase().replace(/^@/, '');
+    const list = txs.filter((t) => {
+      if (txTypeFilter !== 'all' && t.type !== txTypeFilter) return false;
+      if (txDirFilter !== 'all' && t.direction !== txDirFilter) return false;
+      if (!q) return true;
+      const usr = userMap.get(t.userId);
+      return (
+        t.userId.toLowerCase().includes(q) ||
+        (t.giftName || '').toLowerCase().includes(q) ||
+        t.type.toLowerCase().includes(q) ||
+        (usr?.usernameLower || '').includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (txSort === 'oldest') return tsToMs(a.createdAt) - tsToMs(b.createdAt);
+      if (txSort === 'amount_desc') return b.amount - a.amount;
+      return tsToMs(b.createdAt) - tsToMs(a.createdAt);
+    });
+  }, [txs, txTypeFilter, txDirFilter, txSort, search, userMap]);
 
   if (!isAdmin) {
     return (
@@ -102,7 +322,7 @@ export function AdminDashboardPage() {
     );
   }
 
-  const toggleUserField = async (target: UserProfile, field: 'isPremium' | 'isVerified' | 'isSuspended') => {
+  const toggleUserField = async (target: UserProfile, field: 'isPremium' | 'isVerified') => {
     try {
       const next = !target[field];
       await updateDoc(doc(db, 'users', target.uid), {
@@ -110,13 +330,62 @@ export function AdminDashboardPage() {
         updatedAt: serverTimestamp(),
       });
       setUsers((prev) => prev.map((u) => (u.uid === target.uid ? { ...u, [field]: next } : u)));
-      showToast(`Updated ${target.username}: ${field} = ${String(next)}`, 'success');
+      showToast(`Updated @${target.username}: ${field} = ${String(next)}`, 'success');
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     }
   };
 
-  const grantDemoStars = async (target: UserProfile, amount: number) => {
+  const setAccountSuspended = async (target: UserProfile, suspend: boolean, reason = '') => {
+    try {
+      await updateDoc(doc(db, 'users', target.uid), {
+        isSuspended: suspend,
+        suspendedAt: suspend ? serverTimestamp() : null,
+        suspensionReason: suspend ? reason.trim().slice(0, 300) : '',
+        online: suspend ? false : target.online,
+        updatedAt: serverTimestamp(),
+      });
+
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === target.uid
+            ? {
+                ...u,
+                isSuspended: suspend,
+                suspensionReason: suspend ? reason.trim() : '',
+                online: suspend ? false : u.online,
+              }
+            : u
+        )
+      );
+
+      await createNotification({
+        recipientId: target.uid,
+        actorId: profile?.uid || 'owner',
+        actorName: 'TEAM EMBER',
+        actorUsername: 'TEAMEMBER',
+        type: suspend ? 'account_suspended' : 'account_restored',
+        title: suspend ? 'Account Removed from Website' : 'Account Restored',
+        body: suspend
+          ? reason.trim()
+            ? `Your account was removed by @TEAMEMBER: ${reason.trim()}`
+            : 'Your account was temporarily removed from EMBER CHAT by @TEAMEMBER.'
+          : 'Your account has been restored by @TEAMEMBER. Welcome back!',
+        targetPath: 'home',
+      });
+
+      showToast(
+        suspend
+          ? `@${target.username} has been removed from the website.`
+          : `@${target.username} has been restored to the website.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const grantStars = async (target: UserProfile, amount: number) => {
     try {
       await updateDoc(doc(db, 'wallets', target.uid), {
         starsBalance: increment(amount),
@@ -129,18 +398,19 @@ export function AdminDashboardPage() {
         userId: target.uid,
         counterpartyId: profile?.uid || 'admin',
         giftId: '',
-        giftName: 'Owner DEMO STARS Grant',
+        giftName: 'Owner Stars Grant',
         amount,
         direction: 'credit',
         createdAt: serverTimestamp(),
       });
-      showToast(`Granted ${amount.toLocaleString()} DEMO STARS to @${target.username}`, 'success');
+      showToast(`Granted ${amount.toLocaleString()} Stars to @${target.username}`, 'success');
+      void loadAll();
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     }
   };
 
-  const reviewRequest = async (
+  const reviewStatusRequest = async (
     kind: 'premium' | 'verified',
     req: StatusRequest,
     decision: 'approved' | 'rejected'
@@ -184,23 +454,127 @@ export function AdminDashboardPage() {
     }
   };
 
-  const filteredUsers = users.filter((u) => {
-    if (!search.trim()) return true;
-    const q = search.trim().toLowerCase().replace(/^@/, '');
-    return u.usernameLower.includes(q) || u.displayName.toLowerCase().includes(q);
-  });
+  // --- Gift Modal Helpers ---
+  const openAddGiftModal = () => {
+    setEditingGift(null);
+    setGiftName('');
+    setGiftDesc('');
+    setGiftPrice('100');
+    setGiftCategory('classic');
+    setGiftRarity('common');
+    setGiftImageKey('gift_box');
+    setGiftImageUrl('');
+    setGiftImageFile(null);
+    setGiftPremiumOnly(false);
+    setGiftActive(true);
+    setGiftModalOpen(true);
+  };
+
+  const openEditGiftModal = (g: GiftCatalogItem) => {
+    setEditingGift(g);
+    setGiftName(g.name);
+    setGiftDesc(g.description);
+    setGiftPrice(String(g.price));
+    setGiftCategory(g.category);
+    setGiftRarity(g.rarity);
+    setGiftImageKey(g.imageKey || 'gift_box');
+    setGiftImageUrl(g.imageUrl || '');
+    setGiftImageFile(null);
+    setGiftPremiumOnly(Boolean(g.isPremiumOnly));
+    setGiftActive(g.active !== false);
+    setGiftModalOpen(true);
+  };
+
+  const handleGiftFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) setGiftImageFile(file);
+  };
+
+  const handleSaveGift = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const priceNum = Math.floor(Number(giftPrice));
+    if (!giftName.trim()) {
+      showToast('Gift name is required.', 'error');
+      return;
+    }
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
+      showToast('Enter a valid positive Star price.', 'error');
+      return;
+    }
+    setSavingGift(true);
+    try {
+      let finalImageUrl = giftImageUrl.trim();
+      if (finalImageUrl && !safeUrl(finalImageUrl)) {
+        throw new Error('Image URL must start with https:// or http://');
+      }
+
+      if (editingGift) {
+        if (giftImageFile) {
+          finalImageUrl = await uploadGiftImage(editingGift.id, giftImageFile);
+        }
+        await updateGiftCatalogItem(editingGift.id, profile.uid, {
+          name: giftName,
+          description: giftDesc,
+          price: priceNum,
+          category: giftCategory,
+          rarity: giftRarity,
+          imageKey: giftImageKey,
+          imageUrl: finalImageUrl,
+          isPremiumOnly: giftPremiumOnly,
+          active: giftActive,
+        });
+        showToast(`Updated "${giftName.trim()}" (${priceNum} ★).`, 'success');
+      } else {
+        const tempId = randomId('gft');
+        if (giftImageFile) {
+          finalImageUrl = await uploadGiftImage(tempId, giftImageFile);
+        }
+        await createGiftCatalogItem({
+          adminUid: profile.uid,
+          name: giftName,
+          description: giftDesc,
+          price: priceNum,
+          category: giftCategory,
+          rarity: giftRarity,
+          imageKey: giftImageKey,
+          imageUrl: finalImageUrl,
+          isPremiumOnly: giftPremiumOnly,
+          active: giftActive,
+        });
+        showToast(`Added "${giftName.trim()}" to marketplace!`, 'success');
+      }
+      setGiftModalOpen(false);
+      void loadAll();
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setSavingGift(false);
+    }
+  };
+
+  const pendingStarCount = starReqs.filter((r) => r.status === 'pending').length;
+  const removedUsersCount = users.filter((u) => u.isSuspended).length;
 
   const tabs: { id: AdminTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
+    { id: 'star_requests', label: `Star Requests (${pendingStarCount})` },
+    { id: 'gifts', label: `Gift Management (${catalog.length})` },
+    { id: 'access', label: `User Access (${removedUsersCount})` },
     { id: 'users', label: `Users (${users.length})` },
     { id: 'premium', label: `Premium (${premReqs.filter((r) => r.status === 'pending').length})` },
     { id: 'verified', label: `Verified (${verReqs.filter((r) => r.status === 'pending').length})` },
     { id: 'reports', label: `Reports (${reports.filter((r) => r.status === 'open').length})` },
     { id: 'groups', label: `Groups (${groups.length})` },
     { id: 'channels', label: `Channels (${channels.length})` },
-    { id: 'gifts', label: `Gifts (${catalog.length})` },
-    { id: 'transactions', label: 'Transactions' },
+    { id: 'gift_history', label: `Gift History (${giftHistory.length})` },
+    { id: 'transactions', label: `Transactions (${txs.length})` },
   ];
+
+  const ghTotalPages = Math.max(1, Math.ceil(filteredGiftHistory.length / PAGE_SIZE));
+  const ghSlice = filteredGiftHistory.slice((ghPage - 1) * PAGE_SIZE, ghPage * PAGE_SIZE);
+  const txTotalPages = Math.max(1, Math.ceil(filteredTxs.length / PAGE_SIZE));
+  const txSlice = filteredTxs.slice((txPage - 1) * PAGE_SIZE, txPage * PAGE_SIZE);
 
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
@@ -217,7 +591,7 @@ export function AdminDashboardPage() {
         <button
           type="button"
           onClick={() => void loadAll()}
-          className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-white"
+          className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-white self-start sm:self-auto"
         >
           Refresh Data
         </button>
@@ -243,11 +617,14 @@ export function AdminDashboardPage() {
         <div className="h-40 rounded-2xl bg-[#111111] border border-white/8 animate-pulse" />
       ) : (
         <>
+          {/* OVERVIEW */}
           {tab === 'overview' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
                 {[
                   { label: 'Registered Users', val: users.length },
+                  { label: 'Pending Star Requests', val: pendingStarCount },
+                  { label: 'Removed Accounts', val: removedUsersCount },
                   { label: 'Pending Premium', val: premReqs.filter((r) => r.status === 'pending').length },
                   { label: 'Pending Verified', val: verReqs.filter((r) => r.status === 'pending').length },
                   { label: 'Open Reports', val: reports.filter((r) => r.status === 'open').length },
@@ -264,13 +641,13 @@ export function AdminDashboardPage() {
                   <div>
                     <p className="text-sm font-semibold text-white">Gift Catalog Not Published</p>
                     <p className="text-xs text-zinc-300">
-                      Publish the 12 official EMBER CHAT collectible gifts to Firestore so users can send gifts with DEMO STARS.
+                      Publish the 12 official EMBER CHAT collectible gifts to Firestore so users can send gifts with live database pricing.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={async () => {
-                      await seedGiftCatalogIfAdmin();
+                      await seedGiftCatalogIfAdmin(profile?.uid);
                       showToast('12 collectible gifts published to Firestore!', 'success');
                       void loadAll();
                     }}
@@ -284,6 +661,525 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {/* STAR PURCHASE REQUESTS */}
+          {tab === 'star_requests' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search username, display name, or UID..."
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                  />
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
+                  {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setStarReqFilter(st)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize whitespace-nowrap ${
+                        starReqFilter === st ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredStarReqs.length === 0 ? (
+                <p className="text-sm text-zinc-400 bg-[#111111] border border-white/8 rounded-2xl p-8 text-center">
+                  No matching Star purchase requests.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {filteredStarReqs.map((req) => {
+                    const reqUser = userMap.get(req.userId);
+                    const proof = safeUrl(req.proofUrl);
+                    const isPdf = proof.toLowerCase().includes('.pdf') || req.proofFileName?.toLowerCase().endsWith('.pdf');
+                    const isPending = req.status === 'pending';
+                    const creditVal = creditInputs[req.id] ?? String(req.requestedAmount);
+                    const noteVal = reviewNotes[req.id] ?? '';
+
+                    return (
+                      <div
+                        key={req.id}
+                        className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-4"
+                      >
+                        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <Avatar
+                              src={reqUser?.photoURL || req.photoURL}
+                              name={reqUser?.displayName || req.displayName}
+                              size="md"
+                            />
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-semibold text-white">
+                                  {reqUser?.displayName || req.displayName}
+                                </span>
+                                <span className="text-xs text-zinc-400">@{req.username}</span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-medium capitalize ${
+                                    req.status === 'approved'
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : req.status === 'rejected'
+                                      ? 'bg-[#FF3030]/15 text-[#FF5555]'
+                                      : 'bg-amber-500/15 text-amber-400'
+                                  }`}
+                                >
+                                  {req.status}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-zinc-500 font-mono">UID: {req.userId}</p>
+                              <p className="text-xs text-zinc-400">{formatRelativeTime(req.createdAt)}</p>
+                            </div>
+                          </div>
+
+                          <div className="text-left md:text-right shrink-0">
+                            <p className="text-xs text-zinc-500">Requested Amount</p>
+                            <p className="text-xl font-bold text-[#FF6A00] font-mono tabular-nums">
+                              {req.requestedAmount.toLocaleString()} ★
+                            </p>
+                            {req.status === 'approved' && (
+                              <p className="text-xs text-emerald-400 font-mono tabular-nums">
+                                Credited: {req.approvedAmount.toLocaleString()} ★
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {req.note && (
+                          <div className="bg-[#0a0a0a] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
+                            <span className="text-zinc-500 block mb-0.5">User Message / Payment Note:</span>
+                            {req.note}
+                          </div>
+                        )}
+
+                        {proof && (
+                          <div className="flex flex-wrap items-center gap-3">
+                            {!isPdf && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewProof({ url: proof, title: `Payment Proof — @${req.username}` })}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs text-white"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-[#FF6A00]" />
+                                Preview Screenshot
+                              </button>
+                            )}
+                            <a
+                              href={proof}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#FF6A00]"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              {req.proofFileName || 'Open Proof File'}
+                            </a>
+                          </div>
+                        )}
+
+                        {isPending ? (
+                          <div className="grid sm:grid-cols-[180px_1fr_auto] gap-3 pt-2 border-t border-white/8 items-end">
+                            <div className="space-y-1">
+                              <label className="text-[11px] text-zinc-400 block">
+                                Custom Stars to Credit
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={10000000}
+                                value={creditVal}
+                                onChange={(e) =>
+                                  setCreditInputs((prev) => ({ ...prev, [req.id]: e.target.value }))
+                                }
+                                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[11px] text-zinc-400 block">
+                                Admin Note (optional)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={noteVal}
+                                onChange={(e) =>
+                                  setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                                }
+                                placeholder="Reason or confirmation note..."
+                                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                              />
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={busyReqId === req.id}
+                                onClick={() => {
+                                  const amount = Math.floor(Number(creditVal));
+                                  if (!Number.isFinite(amount) || amount <= 0) {
+                                    showToast('Enter a valid positive Star amount to credit.', 'error');
+                                    return;
+                                  }
+                                  setConfirmState({
+                                    title: `Approve & credit ${amount.toLocaleString()} Stars?`,
+                                    description: `User @${req.username} requested ${req.requestedAmount.toLocaleString()} Stars. This action atomically credits ${amount.toLocaleString()} Stars and cannot be repeated.`,
+                                    confirmLabel: `Credit ${amount.toLocaleString()} ★`,
+                                    onConfirm: async () => {
+                                      setConfirmState(null);
+                                      setBusyReqId(req.id);
+                                      try {
+                                        await approveStarPurchaseRequest({
+                                          request: req,
+                                          adminUid: profile?.uid || 'owner',
+                                          creditAmount: amount,
+                                          reviewNote: noteVal,
+                                        });
+                                        showToast(`Approved and credited ${amount.toLocaleString()} Stars to @${req.username}.`, 'success');
+                                        void loadAll();
+                                      } catch (err) {
+                                        showToast(extractErrorMessage(err), 'error');
+                                      } finally {
+                                        setBusyReqId(null);
+                                      }
+                                    },
+                                  });
+                                }}
+                                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyReqId === req.id}
+                                onClick={() =>
+                                  setConfirmState({
+                                    title: 'Reject Star purchase request?',
+                                    description: `Decline @${req.username}'s request for ${req.requestedAmount.toLocaleString()} Stars. No Stars will be credited.`,
+                                    confirmLabel: 'Reject Request',
+                                    onConfirm: async () => {
+                                      setConfirmState(null);
+                                      setBusyReqId(req.id);
+                                      try {
+                                        await rejectStarPurchaseRequest({
+                                          request: req,
+                                          adminUid: profile?.uid || 'owner',
+                                          reviewNote: noteVal,
+                                        });
+                                        showToast(`Rejected Star request from @${req.username}.`, 'info');
+                                        void loadAll();
+                                      } catch (err) {
+                                        showToast(extractErrorMessage(err), 'error');
+                                      } finally {
+                                        setBusyReqId(null);
+                                      }
+                                    },
+                                  })
+                                }
+                                className="px-3.5 py-2 rounded-xl bg-[#FF3030] hover:opacity-90 text-xs font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          req.reviewNote && (
+                            <p className="text-xs text-zinc-400 pt-2 border-t border-white/8">
+                              Review note: <span className="text-zinc-200">{req.reviewNote}</span>
+                            </p>
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* GIFT MANAGEMENT */}
+          {tab === 'gifts' && (
+            <div className="space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openAddGiftModal}
+                    className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add New Gift
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await seedGiftCatalogIfAdmin(profile?.uid);
+                      showToast('Official 12-gift catalog synced to Firestore.', 'success');
+                      void loadAll();
+                    }}
+                    className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                  >
+                    <Gift className="w-4 h-4 text-[#FF6A00]" />
+                    Sync Official 12-Gift Catalog
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search gifts..."
+                      className="pl-8 pr-3 py-1.5 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                    />
+                  </div>
+                  <select
+                    value={giftCategoryFilter}
+                    onChange={(e) => setGiftCategoryFilter(e.target.value as 'all' | GiftCategory)}
+                    className="px-3 py-1.5 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                  >
+                    {(['all', 'classic', 'luxury', 'chill_flames', 'exclusive'] as const).map((cat) => (
+                      <option key={cat} value={cat}>{CATEGORY_LABELS[cat]}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {filteredCatalog.length === 0 ? (
+                <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+                  <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
+                  <p className="text-sm text-zinc-300">No gifts found in database catalog.</p>
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredCatalog.map((g) => (
+                    <div
+                      key={g.id}
+                      className={`bg-[#111111] border rounded-2xl overflow-hidden flex flex-col ${
+                        g.active === false ? 'border-white/5 opacity-70' : 'border-white/10'
+                      }`}
+                    >
+                      <div className="aspect-[4/3] relative bg-[#0a0a0a]">
+                        <GiftVisual
+                          imageKey={g.imageKey}
+                          imageUrl={g.imageUrl}
+                          name={g.name}
+                          className="w-full h-full"
+                        />
+                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${
+                              g.active === false
+                                ? 'bg-zinc-900/90 text-zinc-400 border border-white/10'
+                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            }`}
+                          >
+                            {g.active === false ? 'Disabled' : 'Active'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-4 flex flex-col flex-1 gap-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{g.name}</p>
+                            <p className="text-[11px] text-zinc-500 capitalize">
+                              {CATEGORY_LABELS[g.category]} · {g.rarity}
+                              {g.isPremiumOnly ? ' · Premium' : ''}
+                            </p>
+                          </div>
+                          <span className="font-mono text-sm text-[#FF6A00] font-bold tabular-nums shrink-0">
+                            {g.price.toLocaleString()} ★
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 line-clamp-2 flex-1">{g.description}</p>
+                        <p className="text-[10px] text-zinc-500">
+                          Created {formatRelativeTime(g.createdAt)}
+                          {g.updatedAt ? ` · Updated ${formatRelativeTime(g.updatedAt)}` : ''}
+                        </p>
+                        <div className="flex items-center gap-2 pt-2 border-t border-white/8">
+                          <button
+                            type="button"
+                            onClick={() => openEditGiftModal(g)}
+                            className="flex-1 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-white inline-flex items-center justify-center gap-1"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updateGiftCatalogItem(g.id, profile?.uid || 'owner', {
+                                  active: g.active === false,
+                                });
+                                showToast(
+                                  g.active === false ? `Enabled ${g.name}.` : `Disabled ${g.name}.`,
+                                  'success'
+                                );
+                                void loadAll();
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300"
+                          >
+                            {g.active === false ? 'Enable' : 'Disable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmState({
+                                title: `Delete "${g.name}" from store?`,
+                                description:
+                                  'This removes the gift from the marketplace so it cannot be purchased again. All historical gift records and Star transactions are preserved.',
+                                confirmLabel: 'Delete Gift',
+                                onConfirm: async () => {
+                                  setConfirmState(null);
+                                  try {
+                                    await deleteGiftCatalogItem(g.id);
+                                    showToast(`Deleted "${g.name}". Historical records preserved.`, 'success');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                },
+                              })
+                            }
+                            className="p-1.5 rounded-lg text-[#FF4D4D] hover:bg-[#FF3030]/15"
+                            aria-label={`Delete ${g.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* USER ACCESS MANAGEMENT (Remove / Restore from Website) */}
+          {tab === 'access' && (
+            <div className="space-y-4">
+              <div className="bg-[#111111] border border-white/8 rounded-2xl p-4 text-xs text-zinc-400 leading-relaxed">
+                <strong className="text-white">Remove from Website</strong> suspends an account, hides it from discovery/search/New Chat/Forward, and blocks protected database actions without deleting their profile or history. You can restore removed accounts at any time. Permanent account deletion is handled separately from user Settings. Full authentication session revocation runs via Cloud Functions on the Firebase Blaze plan.
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search username, display name, or UID..."
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                  />
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl">
+                  {(['all', 'active', 'removed'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setAccessFilter(f)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize ${
+                        accessFilter === f ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {accessUsers.map((u) => {
+                  const isOwner = u.uid === profile?.uid;
+                  return (
+                    <div
+                      key={u.uid}
+                      className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Avatar src={u.photoURL} name={u.displayName} size="md" />
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-semibold text-white truncate">{u.displayName}</span>
+                            <UserBadges isVerified={u.isVerified} isPremium={u.isPremium} />
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${
+                                u.isSuspended
+                                  ? 'bg-[#FF3030]/15 text-[#FF5555] border border-[#FF3030]/30'
+                                  : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              }`}
+                            >
+                              {u.isSuspended ? 'Removed' : 'Active'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-400">
+                            @{u.username} · Registered {formatRelativeTime(u.createdAt)}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 font-mono truncate">UID: {u.uid}</p>
+                          {u.isSuspended && u.suspensionReason && (
+                            <p className="text-[11px] text-[#FF8080]">Reason: {u.suspensionReason}</p>
+                          )}
+                        </div>
+                      </div>
+
+                      {!isOwner && (
+                        <div className="shrink-0">
+                          {u.isSuspended ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: `Add @${u.username} back to website?`,
+                                  description:
+                                    'This restores their account access, visibility in discovery/search, and notifies the user.',
+                                  confirmLabel: 'Add Back to Website',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    await setAccountSuspended(u, false);
+                                  },
+                                })
+                              }
+                              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Add Back to Website
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSuspendReasonTarget(u);
+                                setSuspendReason('');
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-[#FF3030]/15 hover:bg-[#FF3030]/25 border border-[#FF3030]/30 text-xs font-semibold text-[#FF5555] inline-flex items-center gap-1.5"
+                            >
+                              <ShieldOff className="w-3.5 h-3.5" />
+                              Remove from Website
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* USERS (Existing tab preserved) */}
           {tab === 'users' && (
             <div className="space-y-4">
               <div className="relative max-w-sm">
@@ -308,7 +1204,7 @@ export function AdminDashboardPage() {
                         <div className="flex items-center gap-1">
                           <span className="text-sm font-semibold text-white truncate">{u.displayName}</span>
                           <UserBadges isVerified={u.isVerified} isPremium={u.isPremium} />
-                          {u.isSuspended && <span className="text-[11px] text-[#FF4D4D] ml-1">Suspended</span>}
+                          {u.isSuspended && <span className="text-[11px] text-[#FF4D4D] ml-1">Removed</span>}
                         </div>
                         <p className="text-xs text-zinc-500">@{u.username}</p>
                       </div>
@@ -332,18 +1228,11 @@ export function AdminDashboardPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void grantDemoStars(u, 1000)}
+                        onClick={() => void grantStars(u, 1000)}
                         className="px-3 py-1.5 rounded-lg bg-white/8 text-zinc-200 text-xs font-medium inline-flex items-center gap-1"
                       >
                         <Star className="w-3.5 h-3.5 text-[#FF6A00]" />
                         +1,000 Stars
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void toggleUserField(u, 'isSuspended')}
-                        className="px-3 py-1.5 rounded-lg bg-[#FF3030]/15 text-[#FF5555] text-xs font-medium"
-                      >
-                        {u.isSuspended ? 'Restore' : 'Suspend'}
                       </button>
                     </div>
                   </div>
@@ -352,6 +1241,7 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {/* PREMIUM & VERIFIED */}
           {(tab === 'premium' || tab === 'verified') && (
             <div className="space-y-3">
               {(tab === 'premium' ? premReqs : verReqs).length === 0 ? (
@@ -375,14 +1265,14 @@ export function AdminDashboardPage() {
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => void reviewRequest(tab, r, 'approved')}
+                          onClick={() => void reviewStatusRequest(tab, r, 'approved')}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
                         >
                           <Check className="w-3.5 h-3.5" /> Approve
                         </button>
                         <button
                           type="button"
-                          onClick={() => void reviewRequest(tab, r, 'rejected')}
+                          onClick={() => void reviewStatusRequest(tab, r, 'rejected')}
                           className="px-3 py-1.5 rounded-lg bg-[#FF3030] text-white text-xs font-semibold inline-flex items-center gap-1"
                         >
                           <X className="w-3.5 h-3.5" /> Reject
@@ -395,6 +1285,7 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {/* REPORTS */}
           {tab === 'reports' && (
             <div className="space-y-3">
               {reports.length === 0 ? (
@@ -403,7 +1294,10 @@ export function AdminDashboardPage() {
                 </p>
               ) : (
                 reports.map((rep) => (
-                  <div key={rep.id} className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div
+                    key={rep.id}
+                    className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
                     <div>
                       <p className="text-sm font-semibold text-white">
                         @{rep.reporterUsername} reported @{rep.targetUsername}
@@ -417,7 +1311,10 @@ export function AdminDashboardPage() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await updateDoc(doc(db, 'reports', rep.id), { status: 'resolved', updatedAt: serverTimestamp() });
+                            await updateDoc(doc(db, 'reports', rep.id), {
+                              status: 'resolved',
+                              updatedAt: serverTimestamp(),
+                            });
                             void loadAll();
                           }}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
@@ -427,7 +1324,10 @@ export function AdminDashboardPage() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await updateDoc(doc(db, 'reports', rep.id), { status: 'dismissed', updatedAt: serverTimestamp() });
+                            await updateDoc(doc(db, 'reports', rep.id), {
+                              status: 'dismissed',
+                              updatedAt: serverTimestamp(),
+                            });
                             void loadAll();
                           }}
                           className="px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-medium"
@@ -442,6 +1342,7 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {/* GROUPS */}
           {tab === 'groups' && (
             <div className="space-y-2">
               {groups.map((g) => (
@@ -467,6 +1368,7 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {/* CHANNELS */}
           {tab === 'channels' && (
             <div className="space-y-2">
               {channels.map((c) => (
@@ -492,51 +1394,460 @@ export function AdminDashboardPage() {
             </div>
           )}
 
-          {tab === 'gifts' && (
+          {/* GIFT TRANSACTION HISTORY */}
+          {tab === 'gift_history' && (
             <div className="space-y-4">
-              <button
-                type="button"
-                onClick={async () => {
-                  await seedGiftCatalogIfAdmin();
-                  showToast('Gift catalog synced to Firestore.', 'success');
-                  void loadAll();
-                }}
-                className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white inline-flex items-center gap-2"
-              >
-                <Gift className="w-4 h-4" />
-                Sync / Publish Official 12-Gift Catalog
-              </button>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {catalog.map((g) => (
-                  <div key={g.id} className="bg-[#111111] border border-white/8 rounded-xl p-4 flex items-center justify-between">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{g.name}</p>
-                      <p className="text-xs text-zinc-500 capitalize">{g.category} · {g.rarity}</p>
-                    </div>
-                    <span className="font-mono text-xs text-[#FF6A00] font-semibold tabular-nums">{g.price} ★</span>
-                  </div>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search gift, sender, or recipient..."
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                  />
+                </div>
+                <select
+                  value={ghSort}
+                  onChange={(e) => setGhSort(e.target.value as typeof ghSort)}
+                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                >
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="price_desc">Highest price</option>
+                  <option value="price_asc">Lowest price</option>
+                </select>
               </div>
+
+              <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                {ghSlice.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-zinc-400">No gift transaction records found.</p>
+                ) : (
+                  ghSlice.map((g) => (
+                    <div key={g.id} className="p-4 flex items-center justify-between gap-4 text-sm">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <GiftVisual
+                          imageKey={g.imageKey}
+                          imageUrl={g.imageUrl}
+                          name={g.giftName}
+                          className="w-10 h-10 rounded-lg shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-medium text-white truncate">{g.giftName}</p>
+                          <p className="text-xs text-zinc-500 truncate">
+                            {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @{g.recipientUsername} ·{' '}
+                            {formatRelativeTime(g.createdAt)}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-mono font-semibold text-[#FF6A00] tabular-nums shrink-0">
+                        {g.price.toLocaleString()} ★
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {ghTotalPages > 1 && (
+                <div className="flex items-center justify-between text-xs text-zinc-400">
+                  <span>Page {ghPage} of {ghTotalPages}</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={ghPage <= 1}
+                      onClick={() => setGhPage((p) => p - 1)}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ghPage >= ghTotalPages}
+                      onClick={() => setGhPage((p) => p + 1)}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
+          {/* STAR TRANSACTIONS */}
           {tab === 'transactions' && (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
-              {txs.map((t) => (
-                <div key={t.id} className="p-4 flex items-center justify-between text-sm">
-                  <div>
-                    <p className="font-medium text-white">{t.giftName || t.type}</p>
-                    <p className="text-xs text-zinc-500">{t.userId.slice(0, 12)} · {formatRelativeTime(t.createdAt)}</p>
-                  </div>
-                  <span className={`font-mono font-semibold tabular-nums ${t.direction === 'credit' ? 'text-emerald-400' : 'text-[#FF6A00]'}`}>
-                    {t.direction === 'credit' ? '+' : '-'}{t.amount.toLocaleString()} ★
-                  </span>
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search user, UID, or gift..."
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                  />
                 </div>
-              ))}
+                <select
+                  value={txTypeFilter}
+                  onChange={(e) => setTxTypeFilter(e.target.value as typeof txTypeFilter)}
+                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                >
+                  <option value="all">All types</option>
+                  <option value="star_purchase">Star Purchase</option>
+                  <option value="gift_sent">Gift Sent</option>
+                  <option value="gift_received">Gift Received</option>
+                  <option value="admin_adjust">Admin Adjust</option>
+                  <option value="demo_grant">Legacy Grant</option>
+                </select>
+                <select
+                  value={txDirFilter}
+                  onChange={(e) => setTxDirFilter(e.target.value as typeof txDirFilter)}
+                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                >
+                  <option value="all">All directions</option>
+                  <option value="credit">Credits (+)</option>
+                  <option value="debit">Debits (-)</option>
+                </select>
+                <select
+                  value={txSort}
+                  onChange={(e) => setTxSort(e.target.value as typeof txSort)}
+                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                >
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="amount_desc">Highest amount</option>
+                </select>
+              </div>
+
+              <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                {txSlice.length === 0 ? (
+                  <p className="p-8 text-center text-sm text-zinc-400">No transactions match filters.</p>
+                ) : (
+                  txSlice.map((t) => {
+                    const usr = userMap.get(t.userId);
+                    return (
+                      <div key={t.id} className="p-4 flex items-center justify-between gap-4 text-sm">
+                        <div className="min-w-0">
+                          <p className="font-medium text-white truncate">{t.giftName || t.type}</p>
+                          <p className="text-xs text-zinc-500 truncate">
+                            {usr ? `@${usr.username}` : t.userId.slice(0, 14)} ·{' '}
+                            <span className="capitalize">{t.type.replace(/_/g, ' ')}</span> ·{' '}
+                            {formatRelativeTime(t.createdAt)}
+                          </p>
+                        </div>
+                        <span
+                          className={`font-mono font-semibold tabular-nums shrink-0 ${
+                            t.direction === 'credit' ? 'text-emerald-400' : 'text-[#FF6A00]'
+                          }`}
+                        >
+                          {t.direction === 'credit' ? '+' : '-'}{t.amount.toLocaleString()} ★
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {txTotalPages > 1 && (
+                <div className="flex items-center justify-between text-xs text-zinc-400">
+                  <span>Page {txPage} of {txTotalPages}</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={txPage <= 1}
+                      onClick={() => setTxPage((p) => p - 1)}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={txPage >= txTotalPages}
+                      onClick={() => setTxPage((p) => p + 1)}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>
       )}
+
+      {/* ADD / EDIT GIFT MODAL */}
+      {giftModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveGift}
+            className="w-full max-w-lg bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white">
+                {editingGift ? `Edit Gift: ${editingGift.name}` : 'Add New Gift'}
+              </h2>
+              <button type="button" onClick={() => setGiftModalOpen(false)} className="text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-4 p-3 rounded-xl bg-[#0a0a0a] border border-white/8">
+              <GiftVisual
+                imageKey={giftImageKey}
+                imageUrl={giftImageUrl}
+                name={giftName || 'Preview'}
+                className="w-16 h-16 rounded-xl shrink-0"
+              />
+              <div className="text-xs text-zinc-400">
+                <p className="font-medium text-white">{giftName || 'Gift preview'}</p>
+                <p className="text-[#FF6A00] font-mono font-semibold">{Number(giftPrice || 0).toLocaleString()} ★</p>
+                {giftImageFile && <p className="text-emerald-400 mt-0.5">Will upload: {giftImageFile.name}</p>}
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-300">Gift Name</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={60}
+                  value={giftName}
+                  onChange={(e) => setGiftName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-300">Star Price</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={1000000}
+                  value={giftPrice}
+                  onChange={(e) => setGiftPrice(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs text-zinc-300">Description</label>
+              <textarea
+                rows={2}
+                maxLength={240}
+                value={giftDesc}
+                onChange={(e) => setGiftDesc(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-300">Category</label>
+                <select
+                  value={giftCategory}
+                  onChange={(e) => setGiftCategory(e.target.value as GiftCategory)}
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                >
+                  <option value="classic">Classic</option>
+                  <option value="luxury">Luxury</option>
+                  <option value="chill_flames">Chill Flames</option>
+                  <option value="exclusive">Exclusive</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-300">Rarity</label>
+                <select
+                  value={giftRarity}
+                  onChange={(e) => setGiftRarity(e.target.value as GiftRarity)}
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                >
+                  <option value="common">Common</option>
+                  <option value="rare">Rare</option>
+                  <option value="epic">Epic</option>
+                  <option value="legendary">Legendary</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-zinc-300">Fallback Artwork</label>
+                <select
+                  value={giftImageKey}
+                  onChange={(e) => setGiftImageKey(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                >
+                  {IMAGE_KEY_OPTIONS.map((k) => (
+                    <option key={k} value={k}>{k.replace(/_/g, ' ')}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs text-zinc-300 block">Custom Image Upload or URL</label>
+              <input
+                ref={giftFileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={handleGiftFileSelect}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => giftFileRef.current?.click()}
+                className="w-full px-3 py-2.5 rounded-xl border border-dashed border-white/20 hover:border-[#FF6A00]/60 bg-[#0a0a0a] text-xs text-zinc-300 flex items-center justify-center gap-2"
+              >
+                <Upload className="w-4 h-4 text-[#FF6A00]" />
+                {giftImageFile ? giftImageFile.name : 'Upload gift image (JPG, PNG, WebP, GIF, max 5 MB)'}
+              </button>
+              <input
+                type="url"
+                value={giftImageUrl}
+                onChange={(e) => setGiftImageUrl(e.target.value)}
+                placeholder="Or paste image URL (https://...)"
+                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white placeholder-zinc-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5 pt-1">
+              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={giftActive}
+                  onChange={(e) => setGiftActive(e.target.checked)}
+                  className="accent-[#FF6A00]"
+                />
+                Enabled in Marketplace
+              </label>
+              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={giftPremiumOnly}
+                  onChange={(e) => setGiftPremiumOnly(e.target.checked)}
+                  className="accent-[#FF6A00]"
+                />
+                Premium Members Only
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setGiftModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingGift}
+                className="px-5 py-2 rounded-xl ember-gradient text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {savingGift ? 'Saving...' : editingGift ? 'Save Changes' : 'Add Gift'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* REMOVE USER FROM WEBSITE REASON MODAL */}
+      {suspendReasonTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const target = suspendReasonTarget;
+              const reason = suspendReason;
+              setSuspendReasonTarget(null);
+              await setAccountSuspended(target, true, reason);
+            }}
+            className="w-full max-w-md bg-[#121212] border border-[#FF3030]/35 rounded-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white">
+                Remove @{suspendReasonTarget.username}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSuspendReasonTarget(null)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              This removes the account from discovery, search, New Chat, and blocks protected actions. Their profile and history remain intact so you can restore them anytime.
+            </p>
+            <div className="space-y-1.5">
+              <label htmlFor="susp-reason" className="text-xs text-zinc-300">
+                Reason (optional)
+              </label>
+              <textarea
+                id="susp-reason"
+                rows={2}
+                maxLength={300}
+                value={suspendReason}
+                onChange={(e) => setSuspendReason(e.target.value)}
+                placeholder="Reason shown to the user..."
+                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setSuspendReasonTarget(null)}
+                className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-[#FF3030] text-sm font-semibold text-white"
+              >
+                Remove from Website
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* PAYMENT PROOF IMAGE PREVIEW MODAL */}
+      {previewProof && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-2xl w-full bg-[#121212] border border-white/10 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-white">{previewProof.title}</p>
+              <button
+                type="button"
+                onClick={() => setPreviewProof(null)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={previewProof.url}
+              alt={previewProof.title}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[70vh] object-contain rounded-xl bg-black"
+            />
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState) void confirmState.onConfirm();
+        }}
+      />
     </div>
   );
 }

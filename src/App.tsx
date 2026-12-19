@@ -30,7 +30,7 @@ import type { NavSection, NotificationRecord, UserProfile } from './types';
 import { tsToMs } from './utils/format';
 
 function EmberApp() {
-  const { firebaseUser, profile, authReady, needsEmailVerification, needsOnboarding } = useAuth();
+  const { firebaseUser, profile, authReady, needsEmailVerification, needsOnboarding, logout } = useAuth();
   const [section, setSection] = useState<NavSection>('home');
   const [pendingChatId, setPendingChatId] = useState<string | null>(null);
   const [pendingPeerUid, setPendingPeerUid] = useState<string | null>(null);
@@ -75,11 +75,19 @@ function EmberApp() {
   if (profile.isSuspended) {
     return (
       <div className="min-h-screen bg-[#080808] flex items-center justify-center p-6 text-center">
-        <div className="max-w-md bg-[#111111] border border-[#FF3030]/35 rounded-2xl p-8 space-y-3">
-          <h1 className="text-xl font-bold text-white">Account Suspended</h1>
+        <div className="max-w-md bg-[#111111] border border-[#FF3030]/35 rounded-2xl p-8 space-y-4">
+          <h1 className="text-xl font-bold text-white">Account Removed</h1>
           <p className="text-sm text-zinc-400">
-            This account has been suspended by @TEAMEMBER. Contact the owner for support.
+            This account has been temporarily removed from EMBER CHAT by @TEAMEMBER.
+            {profile.suspensionReason ? ` Reason: ${profile.suspensionReason}` : ' Contact the owner for support.'}
           </p>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-sm font-medium text-white transition-colors"
+          >
+            Sign Out
+          </button>
         </div>
       </div>
     );

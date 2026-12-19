@@ -24,9 +24,30 @@ service firebase.storage {
       ) && request.resource.size < 25 * 1024 * 1024;
     }
 
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'therealisticera@gmail.com';
+    }
+
+    function isAllowedProof() {
+      return (
+        request.resource.contentType.matches('image/(jpeg|png|webp|gif)') ||
+        request.resource.contentType == 'application/pdf'
+      ) && request.resource.size < 10 * 1024 * 1024;
+    }
+
     match /avatars/{uid}/{fileName} {
       allow read: if request.auth != null;
       allow write: if isSignedIn() && request.auth.uid == uid && isAllowedImage();
+    }
+
+    match /gifts/{giftId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin() && isAllowedImage();
+    }
+
+    match /starProofs/{uid}/{fileName} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow write: if isSignedIn() && request.auth.uid == uid && isAllowedProof();
     }
 
     match /chats/{chatId}/{fileName} {

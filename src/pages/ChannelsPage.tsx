@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  BarChart2,
   Lock,
   Megaphone,
   Pin,
@@ -19,16 +20,20 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PollCard } from '../components/PollCard';
+import { PollCreatorModal } from '../components/PollCreatorModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   createChannel,
+  createChannelPoll,
   deleteChannel,
   joinChannel,
   leaveChannel,
   publishChannelPost,
   toggleChannelPostPin,
   toggleChannelPostReaction,
+  voteChannelPoll,
 } from '../services/groupsChannels';
 import type { ChannelPost, ChannelRecord, ChannelSubscriber } from '../types';
 import { extractErrorMessage, formatRelativeTime } from '../utils/format';
@@ -45,6 +50,7 @@ export function ChannelsPage() {
   const [postText, setPostText] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showPollModal, setShowPollModal] = useState(false);
 
   const [newName, setNewName] = useState('');
   const [newHandle, setNewHandle] = useState('');
@@ -250,7 +256,15 @@ export function ChannelsPage() {
                     maxLength={4000}
                     className="w-full bg-transparent text-sm text-white placeholder-zinc-500 resize-none focus:outline-none"
                   />
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowPollModal(true)}
+                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      <BarChart2 className="w-3.5 h-3.5 text-[#FF6A00]" />
+                      Create Poll
+                    </button>
                     <button
                       type="submit"
                       disabled={!postText.trim()}
@@ -281,7 +295,19 @@ export function ChannelsPage() {
                             {formatRelativeTime(p.createdAt)}
                           </span>
                         </div>
-                        <p className="text-sm text-zinc-100 whitespace-pre-wrap leading-relaxed">{p.text}</p>
+                        {p.poll ? (
+                          <PollCard
+                            poll={p.poll}
+                            parentDocPath={['channels', activeChannel.id, 'posts', p.id]}
+                            currentUid={uid}
+                            onVote={async (optionIds) => {
+                              if (!profile) return;
+                              await voteChannelPoll(activeChannel.id, p.id, profile, optionIds);
+                            }}
+                          />
+                        ) : (
+                          <p className="text-sm text-zinc-100 whitespace-pre-wrap leading-relaxed">{p.text}</p>
+                        )}
                         <div className="flex items-center justify-between pt-2 border-t border-white/6">
                           <div className="flex items-center gap-2">
                             {['🔥', '❤️', '👏'].map((em) => {
@@ -387,6 +413,17 @@ export function ChannelsPage() {
             setSelectedId(null);
             showToast('Channel deleted.', 'success');
           }
+        }}
+      />
+
+      <PollCreatorModal
+        open={showPollModal && Boolean(activeChannel)}
+        contextLabel="Channel Poll"
+        onClose={() => setShowPollModal(false)}
+        onSubmit={async (payload) => {
+          if (!profile || !activeChannel) return;
+          await createChannelPoll(activeChannel.id, profile, payload);
+          showToast('Channel poll published!', 'success');
         }}
       />
     </div>

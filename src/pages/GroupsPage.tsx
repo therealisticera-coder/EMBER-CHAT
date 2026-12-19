@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  BarChart2,
   Crown,
   LogOut,
   Pin,
@@ -23,17 +24,21 @@ import {
 import { db } from '../firebase/config';
 import { Avatar } from '../components/Avatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PollCard } from '../components/PollCard';
+import { PollCreatorModal } from '../components/PollCreatorModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   addMemberToGroup,
   createGroup,
+  createGroupPoll,
   deleteGroup,
   removeMemberFromGroup,
   sendGroupMessage,
   setGroupMemberRole,
   toggleGroupMessagePin,
   toggleGroupMessageReaction,
+  voteGroupPoll,
 } from '../services/groupsChannels';
 import type { GroupMember, GroupMessage, GroupRecord, UserProfile } from '../types';
 import { extractErrorMessage, formatTime } from '../utils/format';
@@ -56,6 +61,7 @@ export function GroupsPage() {
   const [newDesc, setNewDesc] = useState('');
   const [selectedNewMembers, setSelectedNewMembers] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showPollModal, setShowPollModal] = useState(false);
 
   useEffect(() => {
     if (!authReady || !uid) return;
@@ -250,7 +256,20 @@ export function GroupsPage() {
                               {m.senderName} <span className="text-zinc-500 font-normal">@{m.senderUsername}</span>
                             </p>
                           )}
-                          <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                          {m.type === 'poll' && m.poll ? (
+                            <PollCard
+                              poll={m.poll}
+                              parentDocPath={['groups', activeGroup.id, 'messages', m.id]}
+                              currentUid={uid}
+                              onOrange={isMine}
+                              onVote={async (optionIds) => {
+                                if (!profile) return;
+                                await voteGroupPoll(activeGroup.id, m.id, profile, optionIds);
+                              }}
+                            />
+                          ) : (
+                            <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                          )}
                           <div className="flex items-center justify-between gap-3 mt-1">
                             <div className="flex items-center gap-1">
                               {['🔥', '👍'].map((em) => (
@@ -283,6 +302,15 @@ export function GroupsPage() {
                 </div>
 
                 <form onSubmit={handleSend} className="p-3 bg-[#0b0b0b] border-t border-white/8 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPollModal(true)}
+                    className="p-2.5 rounded-xl bg-[#151515] hover:bg-white/10 border border-white/8 text-zinc-300 hover:text-[#FF6A00] transition-colors"
+                    title="Create poll"
+                    aria-label="Create poll"
+                  >
+                    <BarChart2 className="w-4 h-4" />
+                  </button>
                   <input
                     type="text"
                     value={draft}
@@ -340,7 +368,7 @@ export function GroupsPage() {
                         <UserPlus className="w-3 h-3" /> Add member
                       </p>
                       {allUsers
-                        .filter((u) => !members.some((m) => m.uid === u.uid))
+                        .filter((u) => !u.isSuspended && !members.some((m) => m.uid === u.uid))
                         .slice(0, 8)
                         .map((u) => (
                           <button
@@ -392,7 +420,7 @@ export function GroupsPage() {
             />
             <div className="max-h-40 overflow-y-auto space-y-1">
               <p className="text-xs text-zinc-400">Select initial members</p>
-              {allUsers.filter((u) => u.uid !== uid).map((u) => (
+              {allUsers.filter((u) => u.uid !== uid && !u.isSuspended).map((u) => (
                 <label key={u.uid} className="flex items-center gap-2 p-2 rounded-lg hover:bg-white/5 text-xs text-zinc-200 cursor-pointer">
                   <input
                     type="checkbox"
@@ -436,6 +464,17 @@ export function GroupsPage() {
             setSelectedId(null);
             showToast('Group deleted.', 'success');
           }
+        }}
+      />
+
+      <PollCreatorModal
+        open={showPollModal && Boolean(activeGroup)}
+        contextLabel="Group Poll"
+        onClose={() => setShowPollModal(false)}
+        onSubmit={async (payload) => {
+          if (!profile || !activeGroup) return;
+          await createGroupPoll(activeGroup.id, profile, payload);
+          showToast('Poll created!', 'success');
         }}
       />
     </div>

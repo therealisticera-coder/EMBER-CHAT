@@ -41,6 +41,8 @@ export interface UserProfile {
   lastSeen: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+  suspendedAt?: Timestamp | null;
+  suspensionReason?: string;
 }
 
 export interface UserPrivate {
@@ -74,10 +76,13 @@ export interface GiftCatalogItem {
   description: string;
   price: number;
   imageKey: string;
+  imageUrl?: string;
   rarity: GiftRarity;
   isPremiumOnly: boolean;
   active: boolean;
   createdAt: Timestamp | null;
+  updatedAt?: Timestamp | null;
+  updatedBy?: string;
 }
 
 export interface UserGift {
@@ -85,6 +90,7 @@ export interface UserGift {
   giftId: string;
   giftName: string;
   imageKey: string;
+  imageUrl?: string;
   price: number;
   senderId: string;
   senderUsername: string;
@@ -97,7 +103,7 @@ export interface UserGift {
 
 export interface StarTransaction {
   id: string;
-  type: 'demo_grant' | 'gift_sent' | 'gift_received' | 'admin_adjust';
+  type: 'demo_grant' | 'star_purchase' | 'gift_sent' | 'gift_received' | 'admin_adjust';
   userId: string;
   counterpartyId: string;
   giftId: string;
@@ -105,6 +111,25 @@ export interface StarTransaction {
   amount: number;
   direction: 'credit' | 'debit';
   createdAt: Timestamp | null;
+}
+
+export interface StarPurchaseRequest {
+  id: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  photoURL: string;
+  requestedAmount: number;
+  approvedAmount: number;
+  note: string;
+  proofUrl: string;
+  proofFileName: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewedBy: string;
+  reviewNote: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+  reviewedAt: Timestamp | null;
 }
 
 export interface FollowEdge {
@@ -186,7 +211,7 @@ export interface ChatMessage {
   deletedFor: string[];
   readBy: string[];
   deliveredTo: string[];
-  giftPayload: { giftId?: string; giftName?: string; imageKey?: string; price?: number } | null;
+  giftPayload: { giftId?: string; giftName?: string; imageKey?: string; imageUrl?: string; price?: number } | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -214,13 +239,36 @@ export interface GroupMember {
   joinedAt: Timestamp | null;
 }
 
+export interface PollOption {
+  id: string;
+  text: string;
+}
+
+export interface PollData {
+  question: string;
+  options: PollOption[];
+  multiChoice: boolean;
+  anonymous: boolean;
+  closesAtMs: number;
+  counts: Record<string, number>;
+  totalVotes: number;
+}
+
+export interface PollVote {
+  uid: string;
+  displayName: string;
+  username: string;
+  optionIds: string[];
+  updatedAt: Timestamp | null;
+}
+
 export interface GroupMessage {
   id: string;
   groupId: string;
   senderId: string;
   senderName: string;
   senderUsername: string;
-  type: 'text' | 'emoji' | 'image' | 'system';
+  type: 'text' | 'emoji' | 'image' | 'system' | 'poll';
   text: string;
   replyToId: string;
   replyToText: string;
@@ -228,6 +276,7 @@ export interface GroupMessage {
   mentions: string[];
   pinned: boolean;
   unsent: boolean;
+  poll?: PollData | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -262,6 +311,7 @@ export interface ChannelPost {
   mediaUrl: string;
   pinned: boolean;
   reactions: Record<string, string>;
+  poll?: PollData | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -307,6 +357,11 @@ export type NotificationType =
   | 'incoming_call'
   | 'missed_call'
   | 'gift_received'
+  | 'star_request'
+  | 'star_approved'
+  | 'star_rejected'
+  | 'account_suspended'
+  | 'account_restored'
   | 'premium_approved'
   | 'premium_rejected'
   | 'verified_approved'

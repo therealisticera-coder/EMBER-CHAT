@@ -357,7 +357,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     .map((id) => userMap.get(id))
     .filter((u): u is UserProfile => Boolean(u) && matchSearch(u));
 
-  const discoverUsers = allUsers.filter((u) => u.uid !== uid && matchSearch(u));
+  const discoverUsers = allUsers.filter((u) => u.uid !== uid && !u.isSuspended && matchSearch(u));
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">

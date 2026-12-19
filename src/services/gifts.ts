@@ -1,33 +1,157 @@
 import {
+  collection,
+  deleteDoc,
   doc,
+  getDocs,
   increment,
+  limit,
+  query,
   runTransaction,
   serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase/config';
-import type { GiftCatalogItem, UserProfile } from '../types';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { db, handleFirestoreError, OperationType, OWNER_EMAIL, storage } from '../firebase/config';
+import type {
+  GiftCatalogItem,
+  GiftCategory,
+  GiftRarity,
+  StarPurchaseRequest,
+  UserProfile,
+} from '../types';
 import { DEFAULT_GIFT_CATALOG } from '../utils/giftCatalog';
-import { randomId } from '../utils/format';
+import { randomId, safeUrl } from '../utils/format';
 import { ensureDirectChat, sendChatMessage } from './chat';
 import { createNotification } from './notifications';
 
-export async function seedGiftCatalogIfAdmin() {
+export async function seedGiftCatalogIfAdmin(adminUid?: string) {
   const batch = writeBatch(db);
   for (const item of DEFAULT_GIFT_CATALOG) {
-    batch.set(doc(db, 'giftsCatalog', item.id), {
-      ...item,
-      active: true,
-      createdAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'giftsCatalog', item.id),
+      {
+        ...item,
+        imageUrl: '',
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        updatedBy: adminUid || 'owner',
+      },
+      { merge: false }
+    );
   }
   await batch.commit();
+}
+
+export async function uploadGiftImage(giftId: string, file: File): Promise<string> {
+  if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
+    throw new Error('Gift image must be JPG, PNG, WebP, or GIF.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Gift image must be under 5 MB.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
+  const path = `gifts/${giftId}/${Date.now()}_${safeName}`;
+  const storageRef = ref(storage, path);
+  await uploadBytes(storageRef, file, { contentType: file.type });
+  return getDownloadURL(storageRef);
+}
+
+export async function createGiftCatalogItem(params: {
+  adminUid: string;
+  name: string;
+  category: GiftCategory;
+  description: string;
+  price: number;
+  imageKey: string;
+  imageUrl?: string;
+  rarity: GiftRarity;
+  isPremiumOnly: boolean;
+  active: boolean;
+}) {
+  const price = Math.floor(Number(params.price));
+  if (!params.name.trim()) throw new Error('Gift name is required.');
+  if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
+    throw new Error('Gift price must be between 1 and 1,000,000 Stars.');
+  }
+  const id = randomId('gft');
+  const cleanUrl = params.imageUrl?.trim() ? safeUrl(params.imageUrl.trim()) : '';
+  await setDoc(doc(db, 'giftsCatalog', id), {
+    id,
+    name: params.name.trim().slice(0, 60),
+    category: params.category,
+    description: params.description.trim().slice(0, 240) || 'Custom EMBER CHAT collectible gift.',
+    price,
+    imageKey: (params.imageKey || 'gift_box').slice(0, 64),
+    imageUrl: cleanUrl,
+    rarity: params.rarity,
+    isPremiumOnly: params.isPremiumOnly,
+    active: params.active,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    updatedBy: params.adminUid,
+  });
+  return id;
+}
+
+export async function updateGiftCatalogItem(
+  giftId: string,
+  adminUid: string,
+  updates: {
+    name?: string;
+    category?: GiftCategory;
+    description?: string;
+    price?: number;
+    imageKey?: string;
+    imageUrl?: string;
+    rarity?: GiftRarity;
+    isPremiumOnly?: boolean;
+    active?: boolean;
+  }
+) {
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+    updatedBy: adminUid,
+  };
+  if (updates.name !== undefined) payload.name = updates.name.trim().slice(0, 60);
+  if (updates.category !== undefined) payload.category = updates.category;
+  if (updates.description !== undefined) payload.description = updates.description.trim().slice(0, 240);
+  if (updates.price !== undefined) {
+    const price = Math.floor(Number(updates.price));
+    if (!Number.isFinite(price) || price <= 0 || price > 1000000) {
+      throw new Error('Gift price must be between 1 and 1,000,000 Stars.');
+    }
+    payload.price = price;
+  }
+  if (updates.imageKey !== undefined) payload.imageKey = updates.imageKey.slice(0, 64);
+  if (updates.imageUrl !== undefined) payload.imageUrl = updates.imageUrl.trim() ? safeUrl(updates.imageUrl.trim()) : '';
+  if (updates.rarity !== undefined) payload.rarity = updates.rarity;
+  if (updates.isPremiumOnly !== undefined) payload.isPremiumOnly = updates.isPremiumOnly;
+  if (updates.active !== undefined) payload.active = updates.active;
+
+  try {
+    await updateDoc(doc(db, 'giftsCatalog', giftId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `giftsCatalog/${giftId}`);
+  }
+}
+
+export async function deleteGiftCatalogItem(giftId: string) {
+  try {
+    // Deletes only the catalog entry; historical userGifts and starTransactions stay intact.
+    await deleteDoc(doc(db, 'giftsCatalog', giftId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `giftsCatalog/${giftId}`);
+  }
 }
 
 export async function sendGiftTransaction(params: {
   sender: UserProfile;
   recipient: UserProfile;
-  gift: GiftCatalogItem | (Omit<GiftCatalogItem, 'createdAt' | 'active'>);
+  gift: GiftCatalogItem;
   message: string;
   isAnonymous: boolean;
 }) {
@@ -37,33 +161,43 @@ export async function sendGiftTransaction(params: {
   const note = params.message.trim().slice(0, 200);
 
   try {
-    await runTransaction(db, async (tx) => {
+    const result = await runTransaction(db, async (tx) => {
       const senderWalletRef = doc(db, 'wallets', params.sender.uid);
       const recipientWalletRef = doc(db, 'wallets', params.recipient.uid);
       const catalogRef = doc(db, 'giftsCatalog', params.gift.id);
 
       const catalogSnap = await tx.get(catalogRef);
       if (!catalogSnap.exists()) {
-        throw new Error('This gift catalog item has not been initialized in Firestore yet. Ask @TEAMEMBER to publish the catalog from the Admin Dashboard.');
+        throw new Error('This gift is no longer available in the catalog.');
       }
-      const catalogPrice = Number(catalogSnap.data().price);
-      if (catalogSnap.data().isPremiumOnly && !params.sender.isPremium) {
+      const catalogData = catalogSnap.data();
+      if (catalogData.active === false) {
+        throw new Error('This gift is currently disabled and cannot be purchased.');
+      }
+      const catalogPrice = Number(catalogData.price);
+      if (!Number.isFinite(catalogPrice) || catalogPrice <= 0) {
+        throw new Error('Invalid gift price configured in database.');
+      }
+      if (catalogData.isPremiumOnly && !params.sender.isPremium) {
         throw new Error('This exclusive collectible requires EMBER PREMIUM.');
       }
 
       const senderWalletSnap = await tx.get(senderWalletRef);
       if (!senderWalletSnap.exists()) {
-        throw new Error('Your DEMO STARS wallet is not ready yet.');
+        throw new Error('Your Stars wallet is not ready yet.');
       }
       const currentBalance = Number(senderWalletSnap.data().starsBalance);
       const currentSent = Number(senderWalletSnap.data().totalSent || 0);
       if (currentBalance < catalogPrice) {
-        throw new Error(`Insufficient DEMO STARS balance. You need ${catalogPrice} stars.`);
+        throw new Error(`Insufficient Stars balance. You need ${catalogPrice.toLocaleString()} Stars.`);
       }
 
       const recipientWalletSnap = await tx.get(recipientWalletRef);
+      const liveName = String(catalogData.name);
+      const liveImageKey = String(catalogData.imageKey);
+      const liveImageUrl = String(catalogData.imageUrl || '');
 
-      // Debit sender wallet strictly by catalog price
+      // Debit sender wallet strictly by live Firestore catalog price
       tx.update(senderWalletRef, {
         starsBalance: currentBalance - catalogPrice,
         totalSent: currentSent + catalogPrice,
@@ -82,8 +216,9 @@ export async function sendGiftTransaction(params: {
       tx.set(doc(db, 'userGifts', giftTxId), {
         id: giftTxId,
         giftId: params.gift.id,
-        giftName: String(catalogSnap.data().name),
-        imageKey: String(catalogSnap.data().imageKey),
+        giftName: liveName,
+        imageKey: liveImageKey,
+        imageUrl: liveImageUrl,
         price: catalogPrice,
         senderId: params.sender.uid,
         senderUsername: params.isAnonymous ? 'Anonymous' : params.sender.username,
@@ -101,7 +236,7 @@ export async function sendGiftTransaction(params: {
         userId: params.sender.uid,
         counterpartyId: params.recipient.uid,
         giftId: params.gift.id,
-        giftName: String(catalogSnap.data().name),
+        giftName: liveName,
         amount: catalogPrice,
         direction: 'debit',
         createdAt: serverTimestamp(),
@@ -114,7 +249,7 @@ export async function sendGiftTransaction(params: {
         userId: params.recipient.uid,
         counterpartyId: params.sender.uid,
         giftId: params.gift.id,
-        giftName: String(catalogSnap.data().name),
+        giftName: liveName,
         amount: catalogPrice,
         direction: 'credit',
         createdAt: serverTimestamp(),
@@ -125,6 +260,8 @@ export async function sendGiftTransaction(params: {
         giftsReceivedCount: increment(1),
         updatedAt: serverTimestamp(),
       });
+
+      return { liveName, liveImageKey, liveImageUrl, catalogPrice };
     });
 
     // Notify recipient & drop gift bubble into DM
@@ -134,10 +271,10 @@ export async function sendGiftTransaction(params: {
       actorName: params.isAnonymous ? 'Secret Admirer' : params.sender.displayName,
       actorUsername: params.isAnonymous ? 'anonymous' : params.sender.username,
       type: 'gift_received',
-      title: `Gift Received: ${params.gift.name}`,
+      title: `Gift Received: ${result.liveName}`,
       body: params.isAnonymous
-        ? `Someone sent you ${params.gift.name}!`
-        : `@${params.sender.username} sent you ${params.gift.name}${note ? ` — "${note}"` : ''}`,
+        ? `Someone sent you ${result.liveName}!`
+        : `@${params.sender.username} sent you ${result.liveName}${note ? ` — "${note}"` : ''}`,
       targetPath: 'profile',
     });
 
@@ -149,12 +286,13 @@ export async function sendGiftTransaction(params: {
           sender: params.sender,
           peerId: params.recipient.uid,
           type: 'gift',
-          text: note || `Sent ${params.gift.name}`,
+          text: note || `Sent ${result.liveName}`,
           giftPayload: {
             giftId: params.gift.id,
-            giftName: params.gift.name,
-            imageKey: params.gift.imageKey,
-            price: params.gift.price,
+            giftName: result.liveName,
+            imageKey: result.liveImageKey,
+            imageUrl: result.liveImageUrl,
+            price: result.catalogPrice,
           },
         });
       } catch {
@@ -162,9 +300,223 @@ export async function sendGiftTransaction(params: {
       }
     }
   } catch (err) {
-    if (err instanceof Error && (err.message.includes('Insufficient') || err.message.includes('catalog') || err.message.includes('PREMIUM'))) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Insufficient') ||
+        err.message.includes('catalog') ||
+        err.message.includes('disabled') ||
+        err.message.includes('no longer available') ||
+        err.message.includes('PREMIUM'))
+    ) {
       throw err;
     }
     handleFirestoreError(err, OperationType.WRITE, 'userGifts');
+  }
+}
+
+// --- STAR PURCHASE REQUESTS ---
+
+export async function uploadStarProof(uid: string, file: File): Promise<string> {
+  const allowed = /^image\/(jpeg|png|webp|gif)$/.test(file.type) || file.type === 'application/pdf';
+  if (!allowed) {
+    throw new Error('Payment proof must be an image (JPG, PNG, WebP, GIF) or PDF.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Payment proof file must be under 10 MB.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  const path = `starProofs/${uid}/${Date.now()}_${safeName}`;
+  const storageRef = ref(storage, path);
+  await uploadBytes(storageRef, file, { contentType: file.type });
+  return getDownloadURL(storageRef);
+}
+
+export async function submitStarPurchaseRequest(params: {
+  user: UserProfile;
+  requestedAmount: number;
+  note: string;
+  proofUrl?: string;
+  proofFileName?: string;
+}) {
+  const amount = Math.floor(Number(params.requestedAmount));
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
+    throw new Error('Enter a valid Star amount between 1 and 10,000,000.');
+  }
+  const reqId = randomId('sreq');
+  const cleanProofUrl = params.proofUrl?.trim() ? safeUrl(params.proofUrl.trim()) : '';
+
+  try {
+    await setDoc(doc(db, 'starPurchaseRequests', reqId), {
+      id: reqId,
+      userId: params.user.uid,
+      username: params.user.username.slice(0, 30),
+      displayName: params.user.displayName.slice(0, 60),
+      photoURL: params.user.photoURL ? safeUrl(params.user.photoURL) : '',
+      requestedAmount: amount,
+      approvedAmount: 0,
+      note: params.note.trim().slice(0, 500),
+      proofUrl: cleanProofUrl,
+      proofFileName: (params.proofFileName || '').slice(0, 180),
+      status: 'pending',
+      reviewedBy: '',
+      reviewNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      reviewedAt: null,
+    });
+
+    // Notify owner admin accounts if discoverable
+    try {
+      const ownerQ = query(collection(db, 'users'), where('usernameLower', '==', 'teamember'), limit(3));
+      const ownerSnap = await getDocs(ownerQ);
+      for (const d of ownerSnap.docs) {
+        await createNotification({
+          recipientId: d.id,
+          actorId: params.user.uid,
+          actorName: params.user.displayName,
+          actorUsername: params.user.username,
+          type: 'star_request',
+          title: 'New Star Purchase Request',
+          body: `@${params.user.username} requested ${amount.toLocaleString()} Stars.`,
+          targetPath: 'admin',
+        });
+      }
+      // Fallback: also ignore silently if owner handle differs (admin still sees live count)
+      void OWNER_EMAIL;
+    } catch {
+      // non-fatal notification
+    }
+
+    return reqId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `starPurchaseRequests/${reqId}`);
+  }
+}
+
+export async function approveStarPurchaseRequest(params: {
+  request: StarPurchaseRequest;
+  adminUid: string;
+  creditAmount: number;
+  reviewNote: string;
+}) {
+  const credit = Math.floor(Number(params.creditAmount));
+  if (!Number.isFinite(credit) || credit <= 0 || credit > 10000000) {
+    throw new Error('Credit amount must be a positive integer.');
+  }
+  const reqRef = doc(db, 'starPurchaseRequests', params.request.id);
+  const walletRef = doc(db, 'wallets', params.request.userId);
+  const txId = `txp_${params.request.id}`;
+  const txRef = doc(db, 'starTransactions', txId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [reqSnap, walletSnap] = await Promise.all([tx.get(reqRef), tx.get(walletRef)]);
+      if (!reqSnap.exists()) {
+        throw new Error('Purchase request no longer exists.');
+      }
+      if (reqSnap.data().status !== 'pending') {
+        throw new Error('This request has already been reviewed.');
+      }
+
+      if (walletSnap.exists()) {
+        tx.update(walletRef, {
+          starsBalance: Number(walletSnap.data().starsBalance || 0) + credit,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(walletRef, {
+          uid: params.request.userId,
+          starsBalance: credit,
+          totalSent: 0,
+          totalReceived: 0,
+          initialDemoGranted: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.update(reqRef, {
+        status: 'approved',
+        approvedAmount: credit,
+        reviewedBy: params.adminUid,
+        reviewNote: params.reviewNote.trim().slice(0, 300),
+        reviewedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(txRef, {
+        id: txId,
+        type: 'star_purchase',
+        userId: params.request.userId,
+        counterpartyId: params.adminUid,
+        giftId: '',
+        giftName:
+          credit === params.request.requestedAmount
+            ? 'Star Purchase Approved'
+            : `Star Purchase Approved (${credit.toLocaleString()} credited)`,
+        amount: credit,
+        direction: 'credit',
+        createdAt: serverTimestamp(),
+      });
+    });
+
+    await createNotification({
+      recipientId: params.request.userId,
+      actorId: params.adminUid,
+      actorName: 'TEAM EMBER',
+      actorUsername: 'TEAMEMBER',
+      type: 'star_approved',
+      title: 'Star Purchase Approved',
+      body: `${credit.toLocaleString()} Stars have been credited to your wallet.${
+        params.reviewNote.trim() ? ` Note: ${params.reviewNote.trim()}` : ''
+      }`,
+      targetPath: 'stars',
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('already been reviewed') || err.message.includes('no longer exists'))) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `starPurchaseRequests/${params.request.id}`);
+  }
+}
+
+export async function rejectStarPurchaseRequest(params: {
+  request: StarPurchaseRequest;
+  adminUid: string;
+  reviewNote: string;
+}) {
+  const reqRef = doc(db, 'starPurchaseRequests', params.request.id);
+  try {
+    await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) throw new Error('Purchase request no longer exists.');
+      if (reqSnap.data().status !== 'pending') {
+        throw new Error('This request has already been reviewed.');
+      }
+      tx.update(reqRef, {
+        status: 'rejected',
+        reviewedBy: params.adminUid,
+        reviewNote: params.reviewNote.trim().slice(0, 300),
+        reviewedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    await createNotification({
+      recipientId: params.request.userId,
+      actorId: params.adminUid,
+      actorName: 'TEAM EMBER',
+      actorUsername: 'TEAMEMBER',
+      type: 'star_rejected',
+      title: 'Star Purchase Rejected',
+      body: params.reviewNote.trim()
+        ? `Your request for ${params.request.requestedAmount.toLocaleString()} Stars was declined: ${params.reviewNote.trim()}`
+        : `Your request for ${params.request.requestedAmount.toLocaleString()} Stars was declined by @TEAMEMBER.`,
+      targetPath: 'stars',
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('already been reviewed') || err.message.includes('no longer exists'))) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, `starPurchaseRequests/${params.request.id}`);
   }
 }

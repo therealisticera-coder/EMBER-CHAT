@@ -36,7 +36,9 @@
         "giftsReceivedCount": { "type": "integer" },
         "lastSeen": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "suspendedAt": { "type": "string", "format": "date-time" },
+        "suspensionReason": { "type": "string", "maxLength": 240 }
       },
       "required": ["uid", "username", "usernameLower", "displayName", "bio", "photoURL", "theme", "profilePrivacy", "lastSeenPrivacy", "messagePrivacy", "online", "isPremium", "isVerified", "isSuspended", "followersCount", "followingCount", "friendsCount", "giftsReceivedCount", "lastSeen", "createdAt", "updatedAt"]
     },
@@ -82,10 +84,13 @@
         "description": { "type": "string", "minLength": 1, "maxLength": 240 },
         "price": { "type": "integer" },
         "imageKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
         "rarity": { "type": "string", "enum": ["common", "rare", "epic", "legendary"] },
         "isPremiumOnly": { "type": "boolean" },
         "active": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "name", "category", "description", "price", "imageKey", "rarity", "isPremiumOnly", "active", "createdAt"]
     },
@@ -98,6 +103,7 @@
         "giftId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "giftName": { "type": "string", "minLength": 1, "maxLength": 60 },
         "imageKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "imageUrl": { "type": "string", "maxLength": 2000 },
         "price": { "type": "integer" },
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "senderUsername": { "type": "string", "minLength": 1, "maxLength": 30 },
@@ -111,11 +117,11 @@
     },
     "StarTransaction": {
       "title": "StarTransaction",
-      "description": "Immutable DEMO STARS ledger record.",
+      "description": "Immutable Stars ledger record.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "type": { "type": "string", "enum": ["demo_grant", "gift_sent", "gift_received", "admin_adjust"] },
+        "type": { "type": "string", "enum": ["demo_grant", "star_purchase", "gift_sent", "gift_received", "admin_adjust"] },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "counterpartyId": { "type": "string", "maxLength": 128 },
         "giftId": { "type": "string", "maxLength": 64 },
@@ -125,6 +131,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "type", "userId", "amount", "direction", "createdAt"]
+    },
+    "StarPurchaseRequest": {
+      "title": "StarPurchaseRequest",
+      "description": "User request to purchase Stars with optional payment proof reviewed by owner admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 2000 },
+        "requestedAmount": { "type": "integer" },
+        "approvedAmount": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 500 },
+        "proofUrl": { "type": "string", "maxLength": 2000 },
+        "proofFileName": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "username", "displayName", "requestedAmount", "approvedAmount", "status", "createdAt", "updatedAt"]
     },
     "Follow": {
       "title": "Follow",
@@ -353,7 +383,8 @@
     "/wallets/{uid}": { "schema": { "$ref": "#/entities/Wallet" }, "description": "User DEMO STARS wallets." },
     "/giftsCatalog/{giftId}": { "schema": { "$ref": "#/entities/GiftCatalogItem" }, "description": "Stars & Gifts catalog items." },
     "/userGifts/{giftTxId}": { "schema": { "$ref": "#/entities/UserGift" }, "description": "Received collectible gifts." },
-    "/starTransactions/{txId}": { "schema": { "$ref": "#/entities/StarTransaction" }, "description": "DEMO STARS transaction history." },
+    "/starTransactions/{txId}": { "schema": { "$ref": "#/entities/StarTransaction" }, "description": "Stars transaction history." },
+    "/starPurchaseRequests/{reqId}": { "schema": { "$ref": "#/entities/StarPurchaseRequest" }, "description": "User Star purchase requests with proof reviewed by owner admin." },
     "/follows/{followId}": { "schema": { "$ref": "#/entities/Follow" }, "description": "Follow relationships (separate from friends)." },
     "/friendRequests/{reqId}": { "schema": { "$ref": "#/entities/FriendRequest" }, "description": "Friend requests." },
     "/friendships/{pairId}": { "schema": { "$ref": "#/entities/Friendship" }, "description": "Mutual friendships." },
@@ -363,10 +394,12 @@
     "/chats/{chatId}/meta/{uid}": { "schema": { "$ref": "#/entities/ChatMeta" }, "description": "Per-user DM metadata." },
     "/groups/{groupId}": { "schema": { "$ref": "#/entities/Group" }, "description": "Group conversations." },
     "/groups/{groupId}/members/{uid}": { "schema": "string", "description": "Group member roles." },
-    "/groups/{groupId}/messages/{messageId}": { "schema": "string", "description": "Group messages." },
+    "/groups/{groupId}/messages/{messageId}": { "schema": "string", "description": "Group messages and polls." },
+    "/groups/{groupId}/messages/{messageId}/pollVotes/{voteUid}": { "schema": "string", "description": "Individual poll votes for groups (privacy-guarded for anonymous polls)." },
     "/channels/{channelId}": { "schema": { "$ref": "#/entities/Channel" }, "description": "Broadcast channels." },
     "/channels/{channelId}/subscribers/{uid}": { "schema": "string", "description": "Channel subscribers." },
-    "/channels/{channelId}/posts/{postId}": { "schema": "string", "description": "Channel posts." },
+    "/channels/{channelId}/posts/{postId}": { "schema": "string", "description": "Channel posts and polls." },
+    "/channels/{channelId}/posts/{postId}/pollVotes/{voteUid}": { "schema": "string", "description": "Individual poll votes for channels (privacy-guarded for anonymous polls)." },
     "/calls/{callId}": { "schema": { "$ref": "#/entities/Call" }, "description": "WebRTC signaling records." },
     "/calls/{callId}/offerCandidates/{candId}": { "schema": "string", "description": "WebRTC caller ICE candidates." },
     "/calls/{callId}/answerCandidates/{candId}": { "schema": "string", "description": "WebRTC callee ICE candidates." },

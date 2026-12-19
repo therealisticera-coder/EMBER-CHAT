@@ -6,6 +6,9 @@ import {
   Gift,
   MessageCircle,
   PhoneMissed,
+  ShieldCheck,
+  ShieldOff,
+  Star,
   Trash2,
   UserCheck,
   UserPlus,
@@ -46,6 +49,11 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
       case 'premium_rejected': return <Flame className="w-4 h-4 text-[#FF6A00]" />;
       case 'verified_approved':
       case 'verified_rejected': return <BadgeCheck className="w-4 h-4 text-[#3B9EFF]" />;
+      case 'star_request':
+      case 'star_approved': return <Star className="w-4 h-4 text-[#FF6A00]" />;
+      case 'star_rejected': return <Star className="w-4 h-4 text-[#FF3030]" />;
+      case 'account_suspended': return <ShieldOff className="w-4 h-4 text-[#FF3030]" />;
+      case 'account_restored': return <ShieldCheck className="w-4 h-4 text-emerald-400" />;
       case 'message': return <MessageCircle className="w-4 h-4 text-[#FF6A00]" />;
       default: return <Bell className="w-4 h-4 text-zinc-400" />;
     }
@@ -107,6 +115,8 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
                   if (n.targetPath.startsWith('chats')) onNavigate('chats');
                   else if (n.targetPath === 'friends') onNavigate('friends');
                   else if (n.targetPath === 'groups') onNavigate('groups');
+                  else if (n.targetPath === 'stars') onNavigate('stars');
+                  else if (n.targetPath === 'admin') onNavigate('admin');
                   else if (n.targetPath === 'profile') onNavigate('profile');
                 }}
                 className="flex items-start gap-3 text-left flex-1 min-w-0"

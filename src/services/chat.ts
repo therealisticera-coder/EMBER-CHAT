@@ -102,7 +102,7 @@ export async function sendChatMessage(params: {
   fileSize?: number;
   replyTo?: ChatMessage | null;
   forwardedFrom?: string;
-  giftPayload?: { giftId?: string; giftName?: string; imageKey?: string; price?: number } | null;
+  giftPayload?: { giftId?: string; giftName?: string; imageKey?: string; imageUrl?: string; price?: number } | null;
 }) {
   const messageId = randomId('msg');
   const trimmedText = params.text.trim().slice(0, 4000);

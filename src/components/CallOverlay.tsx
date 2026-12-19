@@ -23,6 +23,8 @@ export function CallOverlay() {
     isMuted,
     isCameraOff,
     durationSeconds,
+    connectionState,
+    callError,
     acceptCall,
     rejectCall,
     endCall,
@@ -118,8 +120,19 @@ export function CallOverlay() {
         <div>
           <p className="text-sm font-semibold text-white">{peerName}</p>
           <p className="text-xs text-zinc-400 tabular-nums">
-            {activeCall.status === 'ringing' ? 'Calling...' : activeCall.status === 'accepted' ? formatDuration(durationSeconds) : activeCall.status}
+            {activeCall.status === 'ringing'
+              ? 'Ringing...'
+              : connectionState === 'connected'
+              ? `Connected · ${formatDuration(durationSeconds)}`
+              : connectionState === 'reconnecting'
+              ? 'Reconnecting...'
+              : connectionState === 'failed'
+              ? 'Connection failed'
+              : 'Connecting...'}
           </p>
+          {callError && (
+            <p className="text-xs text-[#FF5A5A] mt-1 max-w-xs">{callError}</p>
+          )}
         </div>
         {isVideo && (
           <video

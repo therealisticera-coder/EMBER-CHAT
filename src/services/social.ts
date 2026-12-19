@@ -1,12 +1,10 @@
 import {
   deleteDoc,
   doc,
-  getDoc,
-  increment,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
-  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import type { UserProfile } from '../types';
@@ -17,26 +15,38 @@ import { createNotification } from './notifications';
 
 export async function followUser(actor: UserProfile, target: UserProfile) {
   const edgeId = makeEdgeId(actor.uid, target.uid);
+  const edgeRef = doc(db, 'follows', edgeId);
+  const actorRef = doc(db, 'users', actor.uid);
+  const targetRef = doc(db, 'users', target.uid);
   const status = target.profilePrivacy === 'private' ? 'pending' : 'active';
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'follows', edgeId), {
-      followerId: actor.uid,
-      targetId: target.uid,
-      status,
-      createdAt: serverTimestamp(),
+    const created = await runTransaction(db, async (tx) => {
+      const edgeSnap = await tx.get(edgeRef);
+      if (edgeSnap.exists()) return edgeSnap.data().status as 'active' | 'pending';
+
+      const [actorSnap, targetSnap] = await Promise.all([tx.get(actorRef), tx.get(targetRef)]);
+      tx.set(edgeRef, {
+        followerId: actor.uid,
+        targetId: target.uid,
+        status,
+        createdAt: serverTimestamp(),
+      });
+      if (status === 'active') {
+        if (actorSnap.exists()) {
+          tx.update(actorRef, {
+            followingCount: Math.max(0, Number(actorSnap.data().followingCount || 0)) + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (targetSnap.exists()) {
+          tx.update(targetRef, {
+            followersCount: Math.max(0, Number(targetSnap.data().followersCount || 0)) + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      return status;
     });
-    if (status === 'active') {
-      batch.update(doc(db, 'users', actor.uid), {
-        followingCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'users', target.uid), {
-        followersCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
 
     await createNotification({
       recipientId: target.uid,
@@ -44,14 +54,14 @@ export async function followUser(actor: UserProfile, target: UserProfile) {
       actorName: actor.displayName,
       actorUsername: actor.username,
       type: 'follow',
-      title: status === 'pending' ? 'Follow Request' : 'New Follower',
+      title: created === 'pending' ? 'Follow Request' : 'New Follower',
       body:
-        status === 'pending'
+        created === 'pending'
           ? `@${actor.username} requested to follow you.`
           : `@${actor.username} started following you.`,
       targetPath: 'friends',
     });
-    return status;
+    return created;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `follows/${edgeId}`);
   }
@@ -59,39 +69,70 @@ export async function followUser(actor: UserProfile, target: UserProfile) {
 
 export async function acceptFollowRequest(target: UserProfile, followerId: string) {
   const edgeId = makeEdgeId(followerId, target.uid);
+  const edgeRef = doc(db, 'follows', edgeId);
+  const followerRef = doc(db, 'users', followerId);
+  const targetRef = doc(db, 'users', target.uid);
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'follows', edgeId), { status: 'active' });
-    batch.update(doc(db, 'users', followerId), {
-      followingCount: increment(1),
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const edgeSnap = await tx.get(edgeRef);
+      if (!edgeSnap.exists() || edgeSnap.data().status !== 'pending') return;
+      const [followerSnap, targetSnap] = await Promise.all([tx.get(followerRef), tx.get(targetRef)]);
+      tx.update(edgeRef, { status: 'active' });
+      if (followerSnap.exists()) {
+        tx.update(followerRef, {
+          followingCount: Math.max(0, Number(followerSnap.data().followingCount || 0)) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (targetSnap.exists()) {
+        tx.update(targetRef, {
+          followersCount: Math.max(0, Number(targetSnap.data().followersCount || 0)) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
-    batch.update(doc(db, 'users', target.uid), {
-      followersCount: increment(1),
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `follows/${edgeId}`);
   }
 }
 
-export async function unfollowUser(actorUid: string, targetUid: string, wasActive = true) {
+export async function unfollowUser(actorUid: string, targetUid: string, _wasActive = true) {
   const edgeId = makeEdgeId(actorUid, targetUid);
+  const edgeRef = doc(db, 'follows', edgeId);
+  const actorRef = doc(db, 'users', actorUid);
+  const targetRef = doc(db, 'users', targetUid);
   try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'follows', edgeId));
-    if (wasActive) {
-      batch.update(doc(db, 'users', actorUid), {
-        followingCount: increment(-1),
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'users', targetUid), {
-        followersCount: increment(-1),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
+    await runTransaction(db, async (tx) => {
+      const edgeSnap = await tx.get(edgeRef);
+      if (!edgeSnap.exists()) return;
+      const isActuallyActive = edgeSnap.data().status === 'active';
+      const [actorSnap, targetSnap] = isActuallyActive
+        ? await Promise.all([tx.get(actorRef), tx.get(targetRef)])
+        : [null, null];
+
+      tx.delete(edgeRef);
+
+      if (isActuallyActive) {
+        if (actorSnap?.exists()) {
+          const curFollowing = Number(actorSnap.data().followingCount || 0);
+          if (curFollowing > 0) {
+            tx.update(actorRef, {
+              followingCount: curFollowing - 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        if (targetSnap?.exists()) {
+          const curFollowers = Number(targetSnap.data().followersCount || 0);
+          if (curFollowers > 0) {
+            tx.update(targetRef, {
+              followersCount: curFollowers - 1,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `follows/${edgeId}`);
   }
@@ -149,30 +190,45 @@ export async function acceptFriendRequest(actor: UserProfile, fromUid: string) {
   const reqId = makeEdgeId(fromUid, actor.uid);
   const pairId = makePairId(actor.uid, fromUid);
   const [uidA, uidB] = [actor.uid, fromUid].sort();
+  const reqRef = doc(db, 'friendRequests', reqId);
+  const pairRef = doc(db, 'friendships', pairId);
+  const actorRef = doc(db, 'users', actor.uid);
+  const fromRef = doc(db, 'users', fromUid);
   try {
-    const existingPair = await getDoc(doc(db, 'friendships', pairId));
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'friendRequests', reqId), {
-      status: 'accepted',
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const [reqSnap, pairSnap, actorSnap, fromSnap] = await Promise.all([
+        tx.get(reqRef),
+        tx.get(pairRef),
+        tx.get(actorRef),
+        tx.get(fromRef),
+      ]);
+      if (reqSnap.exists() && reqSnap.data().status === 'pending') {
+        tx.update(reqRef, {
+          status: 'accepted',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!pairSnap.exists()) {
+        tx.set(pairRef, {
+          uidA,
+          uidB,
+          members: [uidA, uidB],
+          createdAt: serverTimestamp(),
+        });
+        if (actorSnap.exists()) {
+          tx.update(actorRef, {
+            friendsCount: Math.max(0, Number(actorSnap.data().friendsCount || 0)) + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (fromSnap.exists()) {
+          tx.update(fromRef, {
+            friendsCount: Math.max(0, Number(fromSnap.data().friendsCount || 0)) + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
     });
-    if (!existingPair.exists()) {
-      batch.set(doc(db, 'friendships', pairId), {
-        uidA,
-        uidB,
-        members: [uidA, uidB],
-        createdAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'users', actor.uid), {
-        friendsCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-      batch.update(doc(db, 'users', fromUid), {
-        friendsCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
 
     await createNotification({
       recipientId: fromUid,
@@ -191,18 +247,28 @@ export async function acceptFriendRequest(actor: UserProfile, fromUid: string) {
 
 export async function removeFriend(uid1: string, uid2: string) {
   const pairId = makePairId(uid1, uid2);
+  const pairRef = doc(db, 'friendships', pairId);
+  const u1Ref = doc(db, 'users', uid1);
+  const u2Ref = doc(db, 'users', uid2);
   try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'friendships', pairId));
-    batch.update(doc(db, 'users', uid1), {
-      friendsCount: increment(-1),
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const pairSnap = await tx.get(pairRef);
+      if (!pairSnap.exists()) return;
+      const [u1Snap, u2Snap] = await Promise.all([tx.get(u1Ref), tx.get(u2Ref)]);
+      tx.delete(pairRef);
+      if (u1Snap.exists()) {
+        const cur1 = Number(u1Snap.data().friendsCount || 0);
+        if (cur1 > 0) {
+          tx.update(u1Ref, { friendsCount: cur1 - 1, updatedAt: serverTimestamp() });
+        }
+      }
+      if (u2Snap.exists()) {
+        const cur2 = Number(u2Snap.data().friendsCount || 0);
+        if (cur2 > 0) {
+          tx.update(u2Ref, { friendsCount: cur2 - 1, updatedAt: serverTimestamp() });
+        }
+      }
     });
-    batch.update(doc(db, 'users', uid2), {
-      friendsCount: increment(-1),
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
     // Clean any old accepted request docs silently
     await deleteDoc(doc(db, 'friendRequests', makeEdgeId(uid1, uid2))).catch(() => {});
     await deleteDoc(doc(db, 'friendRequests', makeEdgeId(uid2, uid1))).catch(() => {});

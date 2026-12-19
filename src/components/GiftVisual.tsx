@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { safeUrl } from '../utils/format';
 import { GIFT_IMAGE_URLS } from '../utils/giftCatalog';
 
 interface GiftVisualProps {
   imageKey: string;
+  imageUrl?: string;
   name: string;
   className?: string;
 }
@@ -146,9 +148,13 @@ function SvgCollectible({ imageKey }: { imageKey: string }) {
   }
 }
 
-export function GiftVisual({ imageKey, name, className = '' }: GiftVisualProps) {
+export function GiftVisual({ imageKey, imageUrl, name, className = '' }: GiftVisualProps) {
   const [failed, setFailed] = useState(false);
-  const url = GIFT_IMAGE_URLS[imageKey];
+  const url = safeUrl(imageUrl) || GIFT_IMAGE_URLS[imageKey];
+
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
 
   if (url && !failed) {
     return (

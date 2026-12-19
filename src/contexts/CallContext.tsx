@@ -27,6 +27,14 @@ import { useToast } from './ToastContext';
 import { createNotification } from '../services/notifications';
 import { playNotificationChime } from '../utils/audio';
 
+export type CallConnectionState =
+  | 'idle'
+  | 'calling'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'failed';
+
 interface CallContextValue {
   activeCall: CallRecord | null;
   incomingCall: CallRecord | null;
@@ -35,6 +43,7 @@ interface CallContextValue {
   isMuted: boolean;
   isCameraOff: boolean;
   durationSeconds: number;
+  connectionState: CallConnectionState;
   callError: string;
   startCall: (peer: UserProfile, type: 'audio' | 'video') => Promise<void>;
   acceptCall: () => Promise<void>;
@@ -58,6 +67,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState(0);
+  const [connectionState, setConnectionState] = useState<CallConnectionState>('idle');
   const [callError, setCallError] = useState('');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
 
@@ -65,20 +75,44 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const activeCallUnsubRef = useRef<(() => void) | null>(null);
   const candUnsubsRef = useRef<(() => void)[]>([]);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const timerRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+
+  const flushPendingCandidates = useCallback(async (pc: RTCPeerConnection) => {
+    if (!pc.currentRemoteDescription) return;
+    const queued = [...pendingCandidatesRef.current];
+    pendingCandidatesRef.current = [];
+    for (const cand of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
+      } catch {
+        // ignore stale candidates
+      }
+    }
+  }, []);
 
   const cleanupMedia = useCallback(() => {
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     candUnsubsRef.current.forEach((u) => u());
     candUnsubsRef.current = [];
+    pendingCandidatesRef.current = [];
     if (activeCallUnsubRef.current) {
       activeCallUnsubRef.current();
       activeCallUnsubRef.current = null;
     }
     if (pcRef.current) {
+      pcRef.current.onicecandidate = null;
+      pcRef.current.ontrack = null;
+      pcRef.current.onconnectionstatechange = null;
+      pcRef.current.oniceconnectionstatechange = null;
       pcRef.current.close();
       pcRef.current = null;
     }
@@ -91,7 +125,46 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setIsMuted(false);
     setIsCameraOff(false);
     setDurationSeconds(0);
+    setConnectionState('idle');
     setCallError('');
+  }, []);
+
+  const attachConnectionMonitors = useCallback((pc: RTCPeerConnection, isCaller: boolean) => {
+    const updateFromStates = () => {
+      const conn = pc.connectionState;
+      const ice = pc.iceConnectionState;
+
+      if (conn === 'connected' || ice === 'connected' || ice === 'completed') {
+        if (reconnectTimerRef.current) {
+          window.clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = null;
+        }
+        setConnectionState('connected');
+        setCallError('');
+      } else if (conn === 'connecting' || ice === 'checking') {
+        setConnectionState('connecting');
+      } else if (conn === 'disconnected' || ice === 'disconnected') {
+        setConnectionState('reconnecting');
+        if (isCaller && !reconnectTimerRef.current) {
+          reconnectTimerRef.current = window.setTimeout(() => {
+            reconnectTimerRef.current = null;
+            try {
+              pc.restartIce?.();
+            } catch {
+              // ignore if unsupported
+            }
+          }, 2000);
+        }
+      } else if (conn === 'failed' || ice === 'failed') {
+        setConnectionState('failed');
+        setCallError(
+          'Peer-to-peer connection failed. Strict networks/firewalls may require a configured TURN relay server.'
+        );
+      }
+    };
+
+    pc.onconnectionstatechange = updateFromStates;
+    pc.oniceconnectionstatechange = updateFromStates;
   }, []);
 
   // Listen for incoming ringing calls
@@ -119,9 +192,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
     return unsub;
   }, [authReady, profile?.uid, activeCall]);
 
-  // Call duration timer when accepted
+  // Call duration timer runs ONLY when WebRTC reports an actual connected media path
   useEffect(() => {
-    if (activeCall?.status === 'accepted') {
+    if (activeCall?.status === 'accepted' && connectionState === 'connected') {
       if (!timerRef.current) {
         timerRef.current = window.setInterval(() => {
           setDurationSeconds((s) => s + 1);
@@ -131,12 +204,17 @@ export function CallProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
-  }, [activeCall?.status]);
+  }, [activeCall?.status, connectionState]);
 
   const startCall = useCallback(
     async (peer: UserProfile, type: 'audio' | 'video') => {
       if (!profile) return;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showToast('Your browser does not support audio/video calling.', 'error');
+        return;
+      }
       cleanupMedia();
+      setConnectionState('calling');
       const callId = randomId('call');
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -148,13 +226,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
         const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
         pcRef.current = pc;
+        attachConnectionMonitors(pc, true);
 
         const remote = new MediaStream();
         setRemoteStream(remote);
 
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
         pc.ontrack = (event) => {
-          event.streams[0].getTracks().forEach((track) => remote.addTrack(track));
+          const incomingStream = event.streams[0];
+          if (incomingStream) {
+            incomingStream.getTracks().forEach((track) => {
+              if (!remote.getTracks().some((t) => t.id === track.id)) {
+                remote.addTrack(track);
+              }
+            });
+          } else {
+            remote.addTrack(event.track);
+          }
+          setRemoteStream(new MediaStream(remote.getTracks()));
         };
 
         pc.onicecandidate = (event) => {
@@ -203,10 +292,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
           if (!snap.exists()) return;
           const data = snap.data() as CallRecord;
           setActiveCall(data);
-          if (!pc.currentRemoteDescription && data.answer?.sdp) {
+          if (data.status === 'accepted' && !pc.currentRemoteDescription && data.answer?.sdp) {
+            setConnectionState((prev) => (prev === 'connected' ? 'connected' : 'connecting'));
             await pc.setRemoteDescription(
               new RTCSessionDescription({ type: 'answer', sdp: data.answer.sdp })
             );
+            await flushPendingCandidates(pc);
           }
           if (['rejected', 'ended', 'missed'].includes(data.status)) {
             if (data.status === 'rejected') showToast(`${peer.displayName} declined the call.`, 'info');
@@ -218,8 +309,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
         const candUnsub = onSnapshot(collection(db, 'calls', callId, 'answerCandidates'), (snap) => {
           snap.docChanges().forEach((change) => {
             if (change.type === 'added') {
-              const cand = change.doc.data();
-              void pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+              const cand = change.doc.data() as RTCIceCandidateInit;
+              if (pc.currentRemoteDescription) {
+                void pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+              } else {
+                pendingCandidatesRef.current.push(cand);
+              }
             }
           });
         });
@@ -229,6 +324,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
           err instanceof Error
             ? err.name === 'NotAllowedError'
               ? 'Microphone/camera permission denied. Allow media access in your browser to place calls.'
+              : err.name === 'NotFoundError'
+              ? 'No microphone or camera device was detected.'
               : err.message
             : 'Failed to start call.';
         setCallError(msg);
@@ -237,14 +334,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
         setActiveCall(null);
       }
     },
-    [profile, cleanupMedia, facingMode, showToast]
+    [profile, cleanupMedia, facingMode, showToast, attachConnectionMonitors, flushPendingCandidates]
   );
 
   const acceptCall = useCallback(async () => {
     if (!incomingCall) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('Your browser does not support audio/video calling.', 'error');
+      return;
+    }
     const call = incomingCall;
     setIncomingCall(null);
     cleanupMedia();
+    setConnectionState('connecting');
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -256,13 +358,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
       const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
       pcRef.current = pc;
+      attachConnectionMonitors(pc, false);
 
       const remote = new MediaStream();
       setRemoteStream(remote);
 
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
       pc.ontrack = (event) => {
-        event.streams[0].getTracks().forEach((track) => remote.addTrack(track));
+        const incomingStream = event.streams[0];
+        if (incomingStream) {
+          incomingStream.getTracks().forEach((track) => {
+            if (!remote.getTracks().some((t) => t.id === track.id)) {
+              remote.addTrack(track);
+            }
+          });
+        } else {
+          remote.addTrack(event.track);
+        }
+        setRemoteStream(new MediaStream(remote.getTracks()));
       };
 
       pc.onicecandidate = (event) => {
@@ -271,8 +384,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
         }
       };
 
+      // Subscribe to caller ICE candidates immediately (buffered until remoteDescription is set)
+      const candUnsub = onSnapshot(collection(db, 'calls', call.id, 'offerCandidates'), (snap) => {
+        snap.docChanges().forEach((change) => {
+          if (change.type === 'added') {
+            const cand = change.doc.data() as RTCIceCandidateInit;
+            if (pc.currentRemoteDescription) {
+              void pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+            } else {
+              pendingCandidatesRef.current.push(cand);
+            }
+          }
+        });
+      });
+      candUnsubsRef.current.push(candUnsub);
+
       if (call.offer?.sdp) {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: call.offer.sdp }));
+        await flushPendingCandidates(pc);
       }
       const answerDesc = await pc.createAnswer();
       await pc.setLocalDescription(answerDesc);
@@ -294,20 +423,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
           setActiveCall(null);
         }
       });
-
-      const candUnsub = onSnapshot(collection(db, 'calls', call.id, 'offerCandidates'), (snap) => {
-        snap.docChanges().forEach((change) => {
-          if (change.type === 'added') {
-            void pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
-          }
-        });
-      });
-      candUnsubsRef.current.push(candUnsub);
     } catch (err) {
       const msg =
         err instanceof Error && err.name === 'NotAllowedError'
           ? 'Camera/microphone permission is required to answer this call.'
+          : err instanceof Error && err.name === 'NotFoundError'
+          ? 'No microphone or camera device was detected.'
           : 'Could not connect WebRTC call.';
+      setCallError(msg);
       showToast(msg, 'error');
       await updateDoc(doc(db, 'calls', call.id), {
         status: 'rejected',
@@ -316,7 +439,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       cleanupMedia();
       setActiveCall(null);
     }
-  }, [incomingCall, cleanupMedia, facingMode, showToast]);
+  }, [incomingCall, cleanupMedia, facingMode, showToast, attachConnectionMonitors, flushPendingCandidates]);
 
   const rejectCall = useCallback(async () => {
     if (!incomingCall) return;
@@ -407,6 +530,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         isMuted,
         isCameraOff,
         durationSeconds,
+        connectionState,
         callError,
         startCall,
         acceptCall,

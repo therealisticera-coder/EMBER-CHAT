@@ -69,14 +69,14 @@ export function HomePage({ onNavigate, onOpenChat, onViewProfile }: HomePageProp
   }, []);
 
   const filteredUsers = users
-    .filter((u) => u.uid !== profile?.uid)
+    .filter((u) => u.uid !== profile?.uid && !u.isSuspended)
     .filter((u) => {
       if (!searchText.trim()) return true;
       const q = searchText.trim().toLowerCase().replace(/^@/, '');
       return u.usernameLower.includes(q) || u.displayName.toLowerCase().includes(q);
     });
 
-  const activeUsers = users.filter((u) => u.uid !== profile?.uid && u.online).slice(0, 8);
+  const activeUsers = users.filter((u) => u.uid !== profile?.uid && !u.isSuspended && u.online).slice(0, 8);
 
   const handleMessage = async (peer: UserProfile) => {
     if (!profile) return;
@@ -133,7 +133,7 @@ export function HomePage({ onNavigate, onOpenChat, onViewProfile }: HomePageProp
       {/* Summary Metrics Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-[#111111] border border-white/8 rounded-2xl p-4">
-          <p className="text-xs text-zinc-500">Demo Stars Balance</p>
+          <p className="text-xs text-zinc-500">Stars Balance</p>
           <p className="text-2xl font-bold text-white mt-1 font-mono tabular-nums flex items-center gap-2">
             <Star className="w-4 h-4 text-[#FF6A00] fill-[#FF6A00]" />
             {(wallet?.starsBalance ?? 0).toLocaleString()}
@@ -328,7 +328,12 @@ export function HomePage({ onNavigate, onOpenChat, onViewProfile }: HomePageProp
                   key={g.id}
                   className="bg-[#111111] border border-white/8 rounded-xl p-3 flex items-center gap-3"
                 >
-                  <GiftVisual imageKey={g.imageKey} name={g.giftName} className="w-11 h-11 rounded-lg shrink-0" />
+                  <GiftVisual
+                    imageKey={g.imageKey}
+                    imageUrl={g.imageUrl}
+                    name={g.giftName}
+                    className="w-11 h-11 rounded-lg shrink-0"
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white truncate">{g.giftName}</p>
                     <p className="text-xs text-zinc-500 truncate">
