@@ -1,0 +1,394 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  collection,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  ArrowLeft,
+  Lock,
+  Megaphone,
+  Pin,
+  Plus,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { db } from '../firebase/config';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import {
+  createChannel,
+  deleteChannel,
+  joinChannel,
+  leaveChannel,
+  publishChannelPost,
+  toggleChannelPostPin,
+  toggleChannelPostReaction,
+} from '../services/groupsChannels';
+import type { ChannelPost, ChannelRecord, ChannelSubscriber } from '../types';
+import { extractErrorMessage, formatRelativeTime } from '../utils/format';
+
+export function ChannelsPage() {
+  const { profile, authReady } = useAuth();
+  const { showToast } = useToast();
+  const uid = profile?.uid || '';
+
+  const [channels, setChannels] = useState<ChannelRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [posts, setPosts] = useState<ChannelPost[]>([]);
+  const [subs, setSubs] = useState<ChannelSubscriber[]>([]);
+  const [postText, setPostText] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const [newName, setNewName] = useState('');
+  const [newHandle, setNewHandle] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [isPrivate, setIsPrivate] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    const qPub = query(collection(db, 'channels'), where('isPrivate', '==', false), limit(50));
+    const qMine = query(collection(db, 'channels'), where('creatorId', '==', uid), limit(30));
+    let pub: ChannelRecord[] = [];
+    let mine: ChannelRecord[] = [];
+    const merge = () => {
+      const m = new Map<string, ChannelRecord>();
+      [...pub, ...mine].forEach((c) => m.set(c.id, c));
+      setChannels(Array.from(m.values()));
+    };
+    const u1 = onSnapshot(qPub, (s) => { pub = s.docs.map((d) => d.data() as ChannelRecord); merge(); });
+    const u2 = onSnapshot(qMine, (s) => { mine = s.docs.map((d) => d.data() as ChannelRecord); merge(); });
+    return () => { u1(); u2(); };
+  }, [authReady, uid]);
+
+  useEffect(() => {
+    if (!authReady || !uid || !selectedId) {
+      setPosts([]);
+      setSubs([]);
+      return;
+    }
+    const u1 = onSnapshot(
+      query(collection(db, 'channels', selectedId, 'posts'), orderBy('createdAt', 'desc'), limit(100)),
+      (snap) => setPosts(snap.docs.map((d) => d.data() as ChannelPost))
+    );
+    const u2 = onSnapshot(collection(db, 'channels', selectedId, 'subscribers'), (snap) => {
+      setSubs(snap.docs.map((d) => d.data() as ChannelSubscriber));
+    });
+    return () => { u1(); u2(); };
+  }, [authReady, uid, selectedId]);
+
+  const activeChannel = channels.find((c) => c.id === selectedId) || null;
+  const mySub = subs.find((s) => s.uid === uid);
+  const isAdmin =
+    Boolean(activeChannel && activeChannel.creatorId === uid) ||
+    mySub?.role === 'owner' ||
+    mySub?.role === 'admin';
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    try {
+      const cid = await createChannel({
+        creator: profile,
+        name: newName,
+        username: newHandle,
+        description: newDesc,
+        isPrivate,
+      });
+      setShowCreate(false);
+      setNewName('');
+      setNewHandle('');
+      setNewDesc('');
+      setIsPrivate(false);
+      setSelectedId(cid);
+      showToast('Channel created!', 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handlePublish = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile || !selectedId || !postText.trim()) return;
+    try {
+      await publishChannelPost({ channelId: selectedId, author: profile, text: postText });
+      setPostText('');
+      showToast('Post published.', 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  return (
+    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#080808] overflow-hidden">
+      <aside className={`${selectedId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 border-r border-white/8 bg-[#0b0b0b]`}>
+        <div className="p-4 border-b border-white/8 flex items-center justify-between">
+          <h1 className="text-xl font-bold text-white">Channels</h1>
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="p-2 rounded-lg ember-gradient text-white"
+            aria-label="Create channel"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {channels.length === 0 ? (
+            <div className="text-center py-12 px-4 space-y-3">
+              <Megaphone className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm text-zinc-300">No channels yet</p>
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white"
+              >
+                Create Channel
+              </button>
+            </div>
+          ) : (
+            channels.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setSelectedId(c.id)}
+                className={`w-full p-3 rounded-xl text-left flex items-center justify-between gap-2 transition-colors ${
+                  selectedId === c.id ? 'bg-[#FF6A00]/15 border border-[#FF6A00]/30' : 'hover:bg-white/5 border border-transparent'
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate flex items-center gap-1.5">
+                    {c.name}
+                    {c.isPrivate && <Lock className="w-3 h-3 text-zinc-400" />}
+                  </p>
+                  <p className="text-xs text-zinc-500 truncate">
+                    @{c.username} · {c.subscriberCount} subscribers
+                  </p>
+                </div>
+                <Megaphone className="w-4 h-4 text-[#FF6A00] shrink-0" />
+              </button>
+            ))
+          )}
+        </div>
+      </aside>
+
+      <section className={`${selectedId ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0`}>
+        {!activeChannel ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3 wallpaper-ember-grid">
+            <Megaphone className="w-10 h-10 text-zinc-600" />
+            <h2 className="text-xl font-semibold text-white">Broadcast to your audience</h2>
+            <p className="text-sm text-zinc-400 max-w-sm">
+              Launch public or private channels with unique usernames, pinned announcements, and post reactions.
+            </p>
+          </div>
+        ) : (
+          <>
+            <header className="px-4 py-3 bg-[#0b0b0b] border-b border-white/8 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button type="button" onClick={() => setSelectedId(null)} className="md:hidden text-zinc-300">
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-white truncate">{activeChannel.name}</h2>
+                  <p className="text-xs text-zinc-500 truncate">
+                    @{activeChannel.username} · {activeChannel.subscriberCount} subscribers
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {!isAdmin && (
+                  mySub ? (
+                    <button
+                      type="button"
+                      onClick={() => void leaveChannel(activeChannel.id, uid)}
+                      className="px-3.5 py-1.5 rounded-xl bg-white/8 text-xs font-medium text-zinc-200"
+                    >
+                      Leave
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void joinChannel(activeChannel.id, uid)}
+                      className="px-3.5 py-1.5 rounded-xl ember-gradient text-xs font-semibold text-white"
+                    >
+                      Subscribe
+                    </button>
+                  )
+                )}
+                {activeChannel.creatorId === uid && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="p-2 rounded-lg text-zinc-400 hover:text-[#FF4D4D]"
+                    title="Delete channel"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 wallpaper-obsidian">
+              {activeChannel.description && (
+                <p className="text-sm text-zinc-400 max-w-2xl">{activeChannel.description}</p>
+              )}
+
+              {isAdmin && (
+                <form onSubmit={handlePublish} className="bg-[#111111] border border-white/10 rounded-2xl p-4 space-y-3 max-w-2xl">
+                  <textarea
+                    rows={3}
+                    value={postText}
+                    onChange={(e) => setPostText(e.target.value)}
+                    placeholder="Write a broadcast update..."
+                    maxLength={4000}
+                    className="w-full bg-transparent text-sm text-white placeholder-zinc-500 resize-none focus:outline-none"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={!postText.trim()}
+                      className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Publish Post
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-3 max-w-2xl">
+                {posts.length === 0 ? (
+                  <p className="text-sm text-zinc-500">No posts published yet.</p>
+                ) : (
+                  posts.map((p) => {
+                    const reactionVals = Object.values(p.reactions || {});
+                    return (
+                      <article
+                        key={p.id}
+                        className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-3"
+                      >
+                        <div className="flex items-center justify-between text-xs text-zinc-500">
+                          <span className="font-medium text-zinc-300">{p.authorName}</span>
+                          <span className="flex items-center gap-2">
+                            {p.pinned && <Pin className="w-3 h-3 text-[#FF6A00]" />}
+                            {formatRelativeTime(p.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-sm text-zinc-100 whitespace-pre-wrap leading-relaxed">{p.text}</p>
+                        <div className="flex items-center justify-between pt-2 border-t border-white/6">
+                          <div className="flex items-center gap-2">
+                            {['🔥', '❤️', '👏'].map((em) => {
+                              const count = reactionVals.filter((x) => x === em).length;
+                              return (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  onClick={() => void toggleChannelPostReaction(activeChannel.id, p, uid, em)}
+                                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-200 tabular-nums"
+                                >
+                                  {em} {count > 0 ? count : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => void toggleChannelPostPin(activeChannel.id, p)}
+                              className="text-xs text-zinc-400 hover:text-[#FF6A00]"
+                            >
+                              {p.pinned ? 'Unpin' : 'Pin'}
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {showCreate && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleCreate} className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white">Create Channel</h2>
+              <button type="button" onClick={() => setShowCreate(false)} className="text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              maxLength={80}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Channel name"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+            />
+            <input
+              type="text"
+              required
+              maxLength={24}
+              value={newHandle}
+              onChange={(e) => setNewHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
+              placeholder="unique_channel_handle"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+            />
+            <textarea
+              rows={3}
+              maxLength={400}
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              placeholder="Channel description..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+            />
+            <label className="flex items-center gap-2 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={isPrivate}
+                onChange={(e) => setIsPrivate(e.target.checked)}
+                className="accent-[#FF6A00]"
+              />
+              Private channel (visible only to you and invited admins)
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl ember-gradient text-sm font-semibold text-white">
+                Create Channel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete channel?"
+        description="This removes the channel and stops future broadcasts."
+        confirmLabel="Delete channel"
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={async () => {
+          setConfirmDelete(false);
+          if (activeChannel) {
+            await deleteChannel(activeChannel.id);
+            setSelectedId(null);
+            showToast('Channel deleted.', 'success');
+          }
+        }}
+      />
+    </div>
+  );
+}

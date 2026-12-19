@@ -1,0 +1,378 @@
+{
+  "entities": {
+    "Username": {
+      "title": "Username",
+      "description": "Unique username reservation mapping a lowercase handle to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public user profile excluding PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-zA-Z0-9_]+$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "photoURL": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "theme": { "type": "string", "enum": ["obsidian", "ember", "crimson", "midnight", "solar"] },
+        "profilePrivacy": { "type": "string", "enum": ["public", "private"] },
+        "lastSeenPrivacy": { "type": "string", "enum": ["everyone", "friends", "nobody"] },
+        "messagePrivacy": { "type": "string", "enum": ["everyone", "friends", "nobody"] },
+        "online": { "type": "boolean" },
+        "isPremium": { "type": "boolean" },
+        "isVerified": { "type": "boolean" },
+        "isSuspended": { "type": "boolean" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "friendsCount": { "type": "integer" },
+        "giftsReceivedCount": { "type": "integer" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "usernameLower", "displayName", "bio", "photoURL", "theme", "profilePrivacy", "lastSeenPrivacy", "messagePrivacy", "online", "isPremium", "isVerified", "isSuspended", "followersCount", "followingCount", "friendsCount", "giftsReceivedCount", "lastSeen", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Strict private PII and account preferences accessible only to owner and admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "notificationSound": { "type": "boolean" },
+        "pushNotifications": { "type": "boolean" },
+        "readReceipts": { "type": "boolean" },
+        "profileVisitorsPrivacy": { "type": "boolean" },
+        "chatWallpaper": { "type": "string", "enum": ["obsidian", "ember-grid", "carbon", "crimson-mist"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "notificationSound", "pushNotifications", "readReceipts", "profileVisitorsPrivacy", "chatWallpaper", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "DEMO STARS balance wallet for a user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "starsBalance": { "type": "integer" },
+        "totalSent": { "type": "integer" },
+        "totalReceived": { "type": "integer" },
+        "initialDemoGranted": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "starsBalance", "totalSent", "totalReceived", "initialDemoGranted", "updatedAt"]
+    },
+    "GiftCatalogItem": {
+      "title": "GiftCatalogItem",
+      "description": "A collectible gift item available in the Stars & Gifts marketplace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["classic", "luxury", "chill_flames", "exclusive"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "price": { "type": "integer" },
+        "imageKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "rarity": { "type": "string", "enum": ["common", "rare", "epic", "legendary"] },
+        "isPremiumOnly": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "description", "price", "imageKey", "rarity", "isPremiumOnly", "active", "createdAt"]
+    },
+    "UserGift": {
+      "title": "UserGift",
+      "description": "A gift received by a user and showcased on their profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "giftId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "giftName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "imageKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "price": { "type": "integer" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUsername": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientUsername": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "message": { "type": "string", "maxLength": 200 },
+        "isAnonymous": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "giftId", "giftName", "imageKey", "price", "senderId", "senderUsername", "recipientId", "recipientUsername", "message", "isAnonymous", "createdAt"]
+    },
+    "StarTransaction": {
+      "title": "StarTransaction",
+      "description": "Immutable DEMO STARS ledger record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["demo_grant", "gift_sent", "gift_received", "admin_adjust"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "counterpartyId": { "type": "string", "maxLength": 128 },
+        "giftId": { "type": "string", "maxLength": 64 },
+        "giftName": { "type": "string", "maxLength": 60 },
+        "amount": { "type": "integer" },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "userId", "amount", "direction", "createdAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Follow edge separate from friendships.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "pending"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "targetId", "status", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending, accepted, or rejected friend request.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Mutual friendship edge.",
+      "type": "object",
+      "properties": {
+        "uidA": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uidB": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "members": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uidA", "uidB", "members", "createdAt"]
+    },
+    "Block": {
+      "title": "Block",
+      "description": "User block entry.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockedId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerId", "blockedId", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "One-to-one private conversation room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "type": { "type": "string", "enum": ["direct"] },
+        "participants": { "type": "array" },
+        "lastMessageText": { "type": "string", "maxLength": 240 },
+        "lastMessageType": { "type": "string", "maxLength": 32 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "participants", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Private chat message supporting replies, edits, reactions, pinning, unsend, and delete-for-me.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["text", "emoji", "image", "video", "voice", "document", "gift", "call"] },
+        "text": { "type": "string", "maxLength": 4000 },
+        "mediaUrl": { "type": "string", "maxLength": 2000 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "fileSize": { "type": "integer" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToText": { "type": "string", "maxLength": 200 },
+        "replyToSender": { "type": "string", "maxLength": 60 },
+        "forwardedFrom": { "type": "string", "maxLength": 60 },
+        "reactions": { "type": "object" },
+        "pinned": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "unsent": { "type": "boolean" },
+        "deletedFor": { "type": "array" },
+        "readBy": { "type": "array" },
+        "deliveredTo": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderId", "type", "text", "pinned", "edited", "unsent", "deletedFor", "readBy", "deliveredTo", "createdAt", "updatedAt"]
+    },
+    "ChatMeta": {
+      "title": "ChatMeta",
+      "description": "Per-user state inside a DM conversation (clear chat, hide/delete, pin, archive, typing, unread).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "hiddenFromList": { "type": "boolean" },
+        "clearedAtMs": { "type": "integer" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "unreadCount": { "type": "integer" },
+        "isTyping": { "type": "boolean" },
+        "wallpaper": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "chatId", "hiddenFromList", "clearedAtMs", "pinned", "archived", "unreadCount", "isTyping", "updatedAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Group conversation room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "photoURL": { "type": "string", "maxLength": 2000 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberCount": { "type": "integer" },
+        "memberIds": { "type": "array" },
+        "lastMessageText": { "type": "string", "maxLength": 240 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "creatorId", "memberCount", "memberIds", "isDeleted", "createdAt", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Broadcast public or private channel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-zA-Z0-9_]+$" },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9_]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "photoURL": { "type": "string", "maxLength": 2000 },
+        "isPrivate": { "type": "boolean" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subscriberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "username", "usernameLower", "name", "description", "isPrivate", "creatorId", "subscriberCount", "createdAt", "updatedAt"]
+    },
+    "Call": {
+      "title": "Call",
+      "description": "WebRTC signaling call document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "calleeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "rejected", "ended", "missed"] },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "callerId", "calleeId", "type", "status", "durationSeconds", "createdAt", "updatedAt"]
+    },
+    "StatusRequest": {
+      "title": "StatusRequest",
+      "description": "Premium or Verified badge request reviewed exclusively by owner admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "note", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 60 },
+        "actorUsername": { "type": "string", "maxLength": 30 },
+        "type": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 100 },
+        "body": { "type": "string", "maxLength": 300 },
+        "targetPath": { "type": "string", "maxLength": 120 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientId", "actorId", "type", "title", "body", "read", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Abuse or safety report submitted by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "details": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "targetUid", "reason", "details", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{usernameLower}": { "schema": { "$ref": "#/entities/Username" }, "description": "Unique lowercase username claims." },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Public user profiles (PII-isolated)." },
+    "/usersPrivate/{uid}": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Private user email & settings." },
+    "/admins/{uid}": { "schema": "string", "description": "Server-assigned admin UIDs." },
+    "/wallets/{uid}": { "schema": { "$ref": "#/entities/Wallet" }, "description": "User DEMO STARS wallets." },
+    "/giftsCatalog/{giftId}": { "schema": { "$ref": "#/entities/GiftCatalogItem" }, "description": "Stars & Gifts catalog items." },
+    "/userGifts/{giftTxId}": { "schema": { "$ref": "#/entities/UserGift" }, "description": "Received collectible gifts." },
+    "/starTransactions/{txId}": { "schema": { "$ref": "#/entities/StarTransaction" }, "description": "DEMO STARS transaction history." },
+    "/follows/{followId}": { "schema": { "$ref": "#/entities/Follow" }, "description": "Follow relationships (separate from friends)." },
+    "/friendRequests/{reqId}": { "schema": { "$ref": "#/entities/FriendRequest" }, "description": "Friend requests." },
+    "/friendships/{pairId}": { "schema": { "$ref": "#/entities/Friendship" }, "description": "Mutual friendships." },
+    "/blocks/{blockId}": { "schema": { "$ref": "#/entities/Block" }, "description": "Blocked user edges." },
+    "/chats/{chatId}": { "schema": { "$ref": "#/entities/Chat" }, "description": "Private 1:1 conversations." },
+    "/chats/{chatId}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "DM messages." },
+    "/chats/{chatId}/meta/{uid}": { "schema": { "$ref": "#/entities/ChatMeta" }, "description": "Per-user DM metadata." },
+    "/groups/{groupId}": { "schema": { "$ref": "#/entities/Group" }, "description": "Group conversations." },
+    "/groups/{groupId}/members/{uid}": { "schema": "string", "description": "Group member roles." },
+    "/groups/{groupId}/messages/{messageId}": { "schema": "string", "description": "Group messages." },
+    "/channels/{channelId}": { "schema": { "$ref": "#/entities/Channel" }, "description": "Broadcast channels." },
+    "/channels/{channelId}/subscribers/{uid}": { "schema": "string", "description": "Channel subscribers." },
+    "/channels/{channelId}/posts/{postId}": { "schema": "string", "description": "Channel posts." },
+    "/calls/{callId}": { "schema": { "$ref": "#/entities/Call" }, "description": "WebRTC signaling records." },
+    "/calls/{callId}/offerCandidates/{candId}": { "schema": "string", "description": "WebRTC caller ICE candidates." },
+    "/calls/{callId}/answerCandidates/{candId}": { "schema": "string", "description": "WebRTC callee ICE candidates." },
+    "/premiumRequests/{uid}": { "schema": { "$ref": "#/entities/StatusRequest" }, "description": "EMBER PREMIUM requests." },
+    "/verificationRequests/{uid}": { "schema": { "$ref": "#/entities/StatusRequest" }, "description": "EMBER VERIFIED requests." },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User notifications." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Safety reports." }
+  }
+}

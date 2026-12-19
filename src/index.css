@@ -1,0 +1,139 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-obsidian: #080808;
+  --color-surface: #111111;
+  --color-elevated: #171717;
+  --color-ember: #FF6A00;
+  --color-ember-bright: #FF8533;
+  --color-crimson: #FF3030;
+  --color-verified: #3B9EFF;
+}
+
+@layer base {
+  html, body {
+    background-color: #080808;
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button, a, [role="button"] {
+    cursor: pointer;
+  }
+
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid #FF6A00;
+    outline-offset: 2px;
+  }
+}
+
+.ember-gradient {
+  background: linear-gradient(135deg, #FF6A00 0%, #FF3030 100%);
+}
+
+.ember-glow {
+  box-shadow: 0 0 24px -6px rgba(255, 106, 0, 0.55);
+}
+
+.ember-glow-sm {
+  box-shadow: 0 0 14px -4px rgba(255, 106, 0, 0.45);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 106, 0, 0.45);
+}
+
+/* Subtle gift float animation */
+@keyframes emberFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes giftPop {
+  0% { transform: scale(0.75); opacity: 0; }
+  60% { transform: scale(1.06); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes callRing {
+  0% { transform: scale(1); opacity: 0.65; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+
+.animate-ember-float {
+  animation: emberFloat 3.6s ease-in-out infinite;
+}
+
+.animate-gift-pop {
+  animation: giftPop 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-call-ring {
+  animation: callRing 1.8s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ember-float,
+  .animate-gift-pop,
+  .animate-call-ring {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Mobile bottom bar safe area */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Chat wallpapers */
+.wallpaper-obsidian {
+  background-color: #080808;
+}
+.wallpaper-ember-grid {
+  background-color: #080808;
+  background-image:
+    radial-gradient(circle at 80% 15%, rgba(255, 106, 0, 0.09), transparent 45%),
+    radial-gradient(circle at 15% 85%, rgba(255, 48, 48, 0.07), transparent 45%),
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+.wallpaper-carbon {
+  background-color: #0a0a0c;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.wallpaper-crimson-mist {
+  background-color: #090607;
+  background-image: radial-gradient(ellipse at top right, rgba(255, 48, 48, 0.12), transparent 55%),
+    radial-gradient(ellipse at bottom left, rgba(255, 106, 0, 0.08), transparent 50%);
+}

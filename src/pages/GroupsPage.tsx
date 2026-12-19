@@ -1,0 +1,443 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  collection,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  ArrowLeft,
+  Crown,
+  LogOut,
+  Pin,
+  Plus,
+  Send,
+  Shield,
+  Trash2,
+  UserPlus,
+  UsersRound,
+  X,
+} from 'lucide-react';
+import { db } from '../firebase/config';
+import { Avatar } from '../components/Avatar';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import {
+  addMemberToGroup,
+  createGroup,
+  deleteGroup,
+  removeMemberFromGroup,
+  sendGroupMessage,
+  setGroupMemberRole,
+  toggleGroupMessagePin,
+  toggleGroupMessageReaction,
+} from '../services/groupsChannels';
+import type { GroupMember, GroupMessage, GroupRecord, UserProfile } from '../types';
+import { extractErrorMessage, formatTime } from '../utils/format';
+
+export function GroupsPage() {
+  const { profile, authReady } = useAuth();
+  const { showToast } = useToast();
+  const uid = profile?.uid || '';
+
+  const [groups, setGroups] = useState<GroupRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [members, setMembers] = useState<GroupMember[]>([]);
+  const [messages, setMessages] = useState<GroupMessage[]>([]);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+
+  const [draft, setDraft] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [selectedNewMembers, setSelectedNewMembers] = useState<Set<string>>(new Set());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    const u1 = onSnapshot(
+      query(collection(db, 'groups'), where('memberIds', 'array-contains', uid), limit(50)),
+      (snap) => setGroups(snap.docs.map((d) => d.data() as GroupRecord))
+    );
+    const u2 = onSnapshot(query(collection(db, 'users'), limit(100)), (snap) => {
+      setAllUsers(snap.docs.map((d) => d.data() as UserProfile));
+    });
+    return () => { u1(); u2(); };
+  }, [authReady, uid]);
+
+  useEffect(() => {
+    if (!authReady || !uid || !selectedId) {
+      setMembers([]);
+      setMessages([]);
+      return;
+    }
+    const u1 = onSnapshot(collection(db, 'groups', selectedId, 'members'), (snap) => {
+      setMembers(snap.docs.map((d) => d.data() as GroupMember));
+    });
+    const u2 = onSnapshot(
+      query(collection(db, 'groups', selectedId, 'messages'), orderBy('createdAt', 'asc'), limit(150)),
+      (snap) => setMessages(snap.docs.map((d) => d.data() as GroupMessage))
+    );
+    return () => { u1(); u2(); };
+  }, [authReady, uid, selectedId]);
+
+  const activeGroup = groups.find((g) => g.id === selectedId) || null;
+  const myRole = members.find((m) => m.uid === uid)?.role;
+  const isGroupAdmin = myRole === 'owner' || myRole === 'admin';
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile || !newName.trim()) return;
+    try {
+      const initialMembers = allUsers.filter((u) => selectedNewMembers.has(u.uid));
+      const gid = await createGroup({
+        creator: profile,
+        name: newName,
+        description: newDesc,
+        initialMembers,
+      });
+      setNewName('');
+      setNewDesc('');
+      setSelectedNewMembers(new Set());
+      setShowCreate(false);
+      setSelectedId(gid);
+      showToast('Group created!', 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleSend = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profile || !selectedId || !draft.trim()) return;
+    const text = draft;
+    setDraft('');
+    try {
+      await sendGroupMessage({ groupId: selectedId, sender: profile, text });
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  return (
+    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#080808] overflow-hidden">
+      {/* Group List */}
+      <aside className={`${selectedId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 border-r border-white/8 bg-[#0b0b0b]`}>
+        <div className="p-4 border-b border-white/8 flex items-center justify-between">
+          <h1 className="text-xl font-bold text-white">Groups</h1>
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="p-2 rounded-lg ember-gradient text-white"
+            aria-label="Create group"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {groups.length === 0 ? (
+            <div className="text-center py-12 px-4 space-y-3">
+              <UsersRound className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm text-zinc-300">No groups yet</p>
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white"
+              >
+                Create Group
+              </button>
+            </div>
+          ) : (
+            groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => { setSelectedId(g.id); setShowMembers(false); }}
+                className={`w-full p-3 rounded-xl text-left flex items-center gap-3 transition-colors ${
+                  selectedId === g.id ? 'bg-[#FF6A00]/15 border border-[#FF6A00]/30' : 'hover:bg-white/5 border border-transparent'
+                }`}
+              >
+                <Avatar name={g.name} size="md" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-white truncate">{g.name}</p>
+                  <p className="text-xs text-zinc-500 truncate">{g.memberCount} members · {g.lastMessageText}</p>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </aside>
+
+      {/* Active Group Room */}
+      <section className={`${selectedId ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0`}>
+        {!activeGroup ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3 wallpaper-ember-grid">
+            <UsersRound className="w-10 h-10 text-zinc-600" />
+            <h2 className="text-xl font-semibold text-white">Select or create a group</h2>
+            <p className="text-sm text-zinc-400 max-w-sm">
+              Host multi-member chats with admin roles, mentions (@username), reactions, and pinned messages.
+            </p>
+          </div>
+        ) : (
+          <>
+            <header className="h-16 px-4 bg-[#0b0b0b] border-b border-white/8 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button type="button" onClick={() => setSelectedId(null)} className="md:hidden text-zinc-300">
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <Avatar name={activeGroup.name} size="sm" />
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-white truncate">{activeGroup.name}</h2>
+                  <p className="text-xs text-zinc-500 truncate">{members.length} members</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMembers((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-white"
+                >
+                  Members
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await removeMemberFromGroup(activeGroup.id, uid);
+                      setSelectedId(null);
+                      showToast('Left group.', 'info');
+                    } catch (err) {
+                      showToast(extractErrorMessage(err), 'error');
+                    }
+                  }}
+                  className="p-2 rounded-lg text-zinc-400 hover:text-amber-400"
+                  title="Leave group"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+                {activeGroup.creatorId === uid && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="p-2 rounded-lg text-zinc-400 hover:text-[#FF4D4D]"
+                    title="Delete group"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </header>
+
+            <div className="flex-1 flex min-h-0">
+              <div className="flex-1 flex flex-col min-w-0">
+                <div className="flex-1 overflow-y-auto p-4 space-y-3 wallpaper-carbon">
+                  {messages.map((m) => {
+                    const isMine = m.senderId === uid;
+                    return (
+                      <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                        <div
+                          className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm border ${
+                            isMine ? 'bg-[#FF6A00] border-[#FF6A00]/40 text-white' : 'bg-[#161616] border-white/8 text-zinc-100'
+                          }`}
+                        >
+                          {!isMine && (
+                            <p className="text-[11px] font-semibold text-[#FF6A00] mb-0.5">
+                              {m.senderName} <span className="text-zinc-500 font-normal">@{m.senderUsername}</span>
+                            </p>
+                          )}
+                          <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                          <div className="flex items-center justify-between gap-3 mt-1">
+                            <div className="flex items-center gap-1">
+                              {['🔥', '👍'].map((em) => (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  onClick={() => void toggleGroupMessageReaction(activeGroup.id, m, uid, em)}
+                                  className="text-xs opacity-75 hover:opacity-100"
+                                >
+                                  {em}
+                                </button>
+                              ))}
+                              {isGroupAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleGroupMessagePin(activeGroup.id, m)}
+                                  className="text-xs opacity-75 hover:opacity-100"
+                                  title="Pin message"
+                                >
+                                  <Pin className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                            <span className="text-[10px] opacity-70 tabular-nums">{formatTime(m.createdAt)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={handleSend} className="p-3 bg-[#0b0b0b] border-t border-white/8 flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder="Message group (use @username to mention)..."
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-[#151515] border border-white/8 text-sm text-white"
+                  />
+                  <button type="submit" className="p-2.5 rounded-xl ember-gradient text-white">
+                    <Send className="w-4 h-4" />
+                  </button>
+                </form>
+              </div>
+
+              {showMembers && (
+                <aside className="w-64 shrink-0 border-l border-white/8 bg-[#0b0b0b] p-3 overflow-y-auto space-y-3">
+                  <h3 className="text-xs font-semibold text-zinc-300">Members ({members.length})</h3>
+                  <div className="space-y-2">
+                    {members.map((mem) => (
+                      <div key={mem.uid} className="flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="text-white font-medium truncate flex items-center gap-1">
+                            {mem.displayName}
+                            {mem.role === 'owner' && <Crown className="w-3 h-3 text-[#FF6A00]" />}
+                            {mem.role === 'admin' && <Shield className="w-3 h-3 text-[#3B9EFF]" />}
+                          </p>
+                          <p className="text-zinc-500">@{mem.username}</p>
+                        </div>
+                        {isGroupAdmin && mem.role !== 'owner' && mem.uid !== uid && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void setGroupMemberRole(activeGroup.id, mem.uid, mem.role === 'admin' ? 'member' : 'admin')
+                              }
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-white/8 text-zinc-300"
+                            >
+                              {mem.role === 'admin' ? 'Demote' : 'Admin'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void removeMemberFromGroup(activeGroup.id, mem.uid)}
+                              className="text-[#FF4D4D] p-1"
+                              title="Remove"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {isGroupAdmin && (
+                    <div className="pt-2 border-t border-white/8 space-y-1.5">
+                      <p className="text-[11px] text-zinc-500 flex items-center gap-1">
+                        <UserPlus className="w-3 h-3" /> Add member
+                      </p>
+                      {allUsers
+                        .filter((u) => !members.some((m) => m.uid === u.uid))
+                        .slice(0, 8)
+                        .map((u) => (
+                          <button
+                            key={u.uid}
+                            type="button"
+                            onClick={() =>
+                              profile && void addMemberToGroup(activeGroup.id, profile, u, activeGroup.name)
+                            }
+                            className="w-full text-left text-xs px-2 py-1.5 rounded-lg hover:bg-white/5 text-zinc-300 truncate"
+                          >
+                            + @{u.username}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </aside>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* Create Group Modal */}
+      {showCreate && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleCreate} className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white">Create Group</h2>
+              <button type="button" onClick={() => setShowCreate(false)} className="text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              maxLength={80}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Group name"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+            />
+            <textarea
+              rows={2}
+              maxLength={300}
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+              placeholder="Description (optional)"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+            />
+            <div className="max-h-40 overflow-y-auto space-y-1">
+              <p className="text-xs text-zinc-400">Select initial members</p>
+              {allUsers.filter((u) => u.uid !== uid).map((u) => (
+                <label key={u.uid} className="flex items-center gap-2 p-2 rounded-lg hover:bg-white/5 text-xs text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedNewMembers.has(u.uid)}
+                    onChange={() => {
+                      setSelectedNewMembers((prev) => {
+                        const n = new Set(prev);
+                        if (n.has(u.uid)) n.delete(u.uid);
+                        else n.add(u.uid);
+                        return n;
+                      });
+                    }}
+                    className="accent-[#FF6A00]"
+                  />
+                  {u.displayName} (@{u.username})
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 rounded-xl bg-white/5 text-sm text-zinc-300">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl ember-gradient text-sm font-semibold text-white">
+                Create Group
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete group?"
+        description="This permanently removes the group for all members."
+        confirmLabel="Delete group"
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={async () => {
+          setConfirmDelete(false);
+          if (activeGroup) {
+            await deleteGroup(activeGroup.id);
+            setSelectedId(null);
+            showToast('Group deleted.', 'success');
+          }
+        }}
+      />
+    </div>
+  );
+}

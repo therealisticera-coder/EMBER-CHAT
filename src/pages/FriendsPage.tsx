@@ -1,0 +1,601 @@
+import { useEffect, useState } from 'react';
+import {
+  collection,
+  limit,
+  onSnapshot,
+  query,
+  where,
+} from 'firebase/firestore';
+import {
+  Ban,
+  Check,
+  MessageCircle,
+  Search,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { db } from '../firebase/config';
+import { Avatar, UserBadges } from '../components/Avatar';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { ensureDirectChat } from '../services/chat';
+import {
+  acceptFollowRequest,
+  acceptFriendRequest,
+  blockUser,
+  cancelFriendRequest,
+  followUser,
+  rejectFriendRequest,
+  removeFriend,
+  sendFriendRequest,
+  unblockUser,
+  unfollowUser,
+} from '../services/social';
+import type { BlockEdge, FollowEdge, FriendRequest, Friendship, UserProfile } from '../types';
+import { extractErrorMessage } from '../utils/format';
+
+type TabId = 'friends' | 'requests' | 'followers' | 'following' | 'discover' | 'blocked';
+
+interface FriendsPageProps {
+  onOpenChat: (chatId: string, peerUid: string) => void;
+  onViewProfile: (user: UserProfile) => void;
+}
+
+export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
+  const { profile, authReady } = useAuth();
+  const { showToast } = useToast();
+
+  const [tab, setTab] = useState<TabId>('friends');
+  const [search, setSearch] = useState('');
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [incomingReqs, setIncomingReqs] = useState<FriendRequest[]>([]);
+  const [outgoingReqs, setOutgoingReqs] = useState<FriendRequest[]>([]);
+  const [followers, setFollowers] = useState<FollowEdge[]>([]);
+  const [following, setFollowing] = useState<FollowEdge[]>([]);
+  const [blocks, setBlocks] = useState<BlockEdge[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
+  const uid = profile?.uid;
+
+  useEffect(() => {
+    if (!authReady || !uid) return;
+
+    const unsubs = [
+      onSnapshot(query(collection(db, 'users'), limit(100)), (snap) => {
+        setAllUsers(snap.docs.map((d) => d.data() as UserProfile));
+      }),
+      onSnapshot(
+        query(collection(db, 'friendships'), where('members', 'array-contains', uid), limit(100)),
+        (snap) => setFriendships(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Friendship, 'id'>) })))
+      ),
+      onSnapshot(
+        query(collection(db, 'friendRequests'), where('toUid', '==', uid), where('status', '==', 'pending'), limit(50)),
+        (snap) => setIncomingReqs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequest, 'id'>) })))
+      ),
+      onSnapshot(
+        query(collection(db, 'friendRequests'), where('fromUid', '==', uid), where('status', '==', 'pending'), limit(50)),
+        (snap) => setOutgoingReqs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FriendRequest, 'id'>) })))
+      ),
+      onSnapshot(query(collection(db, 'follows'), where('targetId', '==', uid), limit(100)), (snap) =>
+        setFollowers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FollowEdge, 'id'>) })))
+      ),
+      onSnapshot(query(collection(db, 'follows'), where('followerId', '==', uid), limit(100)), (snap) =>
+        setFollowing(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FollowEdge, 'id'>) })))
+      ),
+      onSnapshot(query(collection(db, 'blocks'), where('blockerId', '==', uid), limit(100)), (snap) =>
+        setBlocks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BlockEdge, 'id'>) })))
+      ),
+    ];
+
+    return () => unsubs.forEach((u) => u());
+  }, [authReady, uid]);
+
+  const userMap = new Map(allUsers.map((u) => [u.uid, u]));
+  const friendIds = new Set(
+    friendships.map((f) => (f.uidA === uid ? f.uidB : f.uidA))
+  );
+  const incomingIds = new Set(incomingReqs.map((r) => r.fromUid));
+  const outgoingIds = new Set(outgoingReqs.map((r) => r.toUid));
+  const followingMap = new Map(following.map((f) => [f.targetId, f]));
+  const blockedIds = new Set(blocks.map((b) => b.blockedId));
+
+  const runAction = async (key: string, fn: () => Promise<void>, successMsg?: string) => {
+    setBusyId(key);
+    try {
+      await fn();
+      if (successMsg) showToast(successMsg, 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleOpenChat = async (peer: UserProfile) => {
+    if (!profile) return;
+    await runAction(peer.uid, async () => {
+      const chatId = await ensureDirectChat(profile, peer);
+      onOpenChat(chatId, peer.uid);
+    });
+  };
+
+  const matchSearch = (u?: UserProfile) => {
+    if (!u) return false;
+    if (!search.trim()) return true;
+    const q = search.trim().toLowerCase().replace(/^@/, '');
+    return u.usernameLower.includes(q) || u.displayName.toLowerCase().includes(q);
+  };
+
+  const renderUserRow = (target: UserProfile, extra?: React.ReactNode) => {
+    const isFriend = friendIds.has(target.uid);
+    const hasOut = outgoingIds.has(target.uid);
+    const hasIn = incomingIds.has(target.uid);
+    const followEdge = followingMap.get(target.uid);
+    const isBlocked = blockedIds.has(target.uid);
+
+    return (
+      <div
+        key={target.uid}
+        className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <button
+          type="button"
+          onClick={() => onViewProfile(target)}
+          className="flex items-center gap-3 min-w-0 text-left flex-1"
+        >
+          <Avatar src={target.photoURL} name={target.displayName} size="md" online={target.online} showOnline />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <span className="text-sm font-semibold text-white truncate">{target.displayName}</span>
+              <UserBadges isVerified={target.isVerified} isPremium={target.isPremium} />
+            </div>
+            <p className="text-xs text-zinc-500 truncate">
+              @{target.username} · {target.followersCount} followers · {target.friendsCount} friends
+            </p>
+            {target.bio && <p className="text-xs text-zinc-400 truncate mt-0.5">{target.bio}</p>}
+          </div>
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {extra}
+          {!isBlocked && (
+            <>
+              {/* Separate Follow Button */}
+              {followEdge ? (
+                <button
+                  type="button"
+                  disabled={busyId === `fl_${target.uid}`}
+                  onClick={() =>
+                    setConfirmState({
+                      title: 'Unfollow user?',
+                      description: `Stop following @${target.username}? This will not remove them from your friends list.`,
+                      confirmLabel: 'Unfollow',
+                      onConfirm: async () => {
+                        setConfirmState(null);
+                        await runAction(
+                          `fl_${target.uid}`,
+                          () => unfollowUser(uid!, target.uid, followEdge.status === 'active'),
+                          `Unfollowed @${target.username}`
+                        );
+                      },
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 whitespace-nowrap"
+                >
+                  {followEdge.status === 'pending' ? 'Follow Requested' : 'Following'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyId === `fl_${target.uid}`}
+                  onClick={() =>
+                    profile &&
+                    void runAction(
+                      `fl_${target.uid}`,
+                      async () => {
+                        const st = await followUser(profile, target);
+                        showToast(st === 'pending' ? 'Follow request sent.' : `Following @${target.username}`, 'success');
+                      }
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-[#FF6A00]/15 hover:bg-[#FF6A00]/25 text-xs font-medium text-[#FF6A00] whitespace-nowrap"
+                >
+                  Follow
+                </button>
+              )}
+
+              {/* Separate Friend Button */}
+              {isFriend ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: 'Remove friend?',
+                      description: `Remove @${target.username} from your friends? You can still follow them separately.`,
+                      confirmLabel: 'Remove friend',
+                      onConfirm: async () => {
+                        setConfirmState(null);
+                        await runAction(
+                          `fr_${target.uid}`,
+                          () => removeFriend(uid!, target.uid),
+                          `Removed @${target.username} from friends`
+                        );
+                      },
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-[#FF3030]/15 text-xs font-medium text-zinc-300 hover:text-[#FF5A5A] inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <UserMinus className="w-3.5 h-3.5" />
+                  Remove
+                </button>
+              ) : hasOut ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runAction(
+                      `fr_${target.uid}`,
+                      () => cancelFriendRequest(uid!, target.uid),
+                      'Friend request canceled'
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-white/8 text-xs font-medium text-zinc-300 whitespace-nowrap"
+                >
+                  Cancel Request
+                </button>
+              ) : hasIn ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    profile &&
+                    void runAction(
+                      `fr_${target.uid}`,
+                      () => acceptFriendRequest(profile, target.uid),
+                      `You and @${target.username} are now friends!`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg ember-gradient text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  Accept Friend
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    profile &&
+                    void runAction(
+                      `fr_${target.uid}`,
+                      () => sendFriendRequest(profile, target),
+                      `Friend request sent to @${target.username}`
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Add Friend
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleOpenChat(target)}
+                className="p-2 rounded-lg bg-white/5 hover:bg-[#FF6A00]/20 text-zinc-300 hover:text-[#FF6A00] transition-colors"
+                title="Message"
+                aria-label={`Message ${target.displayName}`}
+              >
+                <MessageCircle className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmState({
+                    title: 'Block user?',
+                    description: `Block @${target.username}? You can unblock them later from the Blocked tab or Settings.`,
+                    confirmLabel: 'Block',
+                    onConfirm: async () => {
+                      setConfirmState(null);
+                      await runAction(
+                        `blk_${target.uid}`,
+                        () => blockUser(uid!, target.uid),
+                        `Blocked @${target.username}`
+                      );
+                    },
+                  })
+                }
+                className="p-2 rounded-lg bg-white/5 hover:bg-[#FF3030]/20 text-zinc-400 hover:text-[#FF4D4D] transition-colors"
+                title="Block user"
+                aria-label={`Block ${target.displayName}`}
+              >
+                <Ban className="w-4 h-4" />
+              </button>
+            </>
+          )}
+          {isBlocked && (
+            <button
+              type="button"
+              onClick={() =>
+                void runAction(
+                  `ublk_${target.uid}`,
+                  () => unblockUser(uid!, target.uid),
+                  `Unblocked @${target.username}`
+                )
+              }
+              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium text-white"
+            >
+              Unblock
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const pendingFollowReqs = followers.filter((f) => f.status === 'pending');
+  const activeFollowers = followers.filter((f) => f.status === 'active');
+
+  const tabs: { id: TabId; label: string; count?: number }[] = [
+    { id: 'friends', label: 'Friends', count: friendships.length },
+    { id: 'requests', label: 'Requests', count: incomingReqs.length + pendingFollowReqs.length },
+    { id: 'followers', label: 'Followers', count: activeFollowers.length },
+    { id: 'following', label: 'Following', count: following.length },
+    { id: 'discover', label: 'Discover' },
+    { id: 'blocked', label: 'Blocked', count: blocks.length },
+  ];
+
+  const friendUsers = Array.from(friendIds)
+    .map((id) => userMap.get(id))
+    .filter((u): u is UserProfile => Boolean(u) && matchSearch(u));
+
+  const discoverUsers = allUsers.filter((u) => u.uid !== uid && matchSearch(u));
+
+  return (
+    <div className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Friends &amp; Social Graph</h1>
+          <p className="text-sm text-zinc-400">
+            Follow lists and mutual friendships are completely separate systems.
+          </p>
+        </div>
+        <div className="relative w-full sm:w-72">
+          <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search people..."
+            className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
+          />
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+              tab === t.id ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <span>{t.label}</span>
+            {typeof t.count === 'number' && t.count > 0 && (
+              <span className="tabular-nums opacity-85">({t.count})</span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab Content */}
+      <div className="space-y-3">
+        {tab === 'friends' && (
+          friendUsers.length === 0 ? (
+            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+              <Users className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm font-medium text-zinc-300">No friends yet</p>
+              <p className="text-xs text-zinc-500">Send friend requests from Discover to build your circle.</p>
+            </div>
+          ) : (
+            friendUsers.map((u) => renderUserRow(u))
+          )
+        )}
+
+        {tab === 'requests' && (
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-zinc-300">Incoming Friend Requests ({incomingReqs.length})</h2>
+              {incomingReqs.length === 0 ? (
+                <p className="text-xs text-zinc-500 bg-[#111111] border border-white/8 rounded-xl p-5">
+                  No pending friend requests.
+                </p>
+              ) : (
+                incomingReqs.map((r) => {
+                  const sender = userMap.get(r.fromUid);
+                  if (!sender) return null;
+                  return (
+                    <div
+                      key={r.id}
+                      className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onViewProfile(sender)}
+                        className="flex items-center gap-3 text-left min-w-0"
+                      >
+                        <Avatar src={sender.photoURL} name={sender.displayName} size="md" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <span className="text-sm font-semibold text-white truncate">{sender.displayName}</span>
+                            <UserBadges isVerified={sender.isVerified} isPremium={sender.isPremium} />
+                          </div>
+                          <p className="text-xs text-zinc-500">@{sender.username} wants to be friends</p>
+                        </div>
+                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            profile &&
+                            void runAction(r.id, () => acceptFriendRequest(profile, sender.uid), 'Friend added!')
+                          }
+                          className="px-3 py-1.5 rounded-lg ember-gradient text-xs font-semibold text-white inline-flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(r.id, () => rejectFriendRequest(sender.uid, uid!), 'Request rejected')
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-zinc-300 inline-flex items-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-zinc-300">Private Follow Requests ({pendingFollowReqs.length})</h2>
+              {pendingFollowReqs.length === 0 ? (
+                <p className="text-xs text-zinc-500 bg-[#111111] border border-white/8 rounded-xl p-5">
+                  No pending follow requests.
+                </p>
+              ) : (
+                pendingFollowReqs.map((f) => {
+                  const reqUser = userMap.get(f.followerId);
+                  if (!reqUser) return null;
+                  return (
+                    <div
+                      key={f.id}
+                      className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Avatar src={reqUser.photoURL} name={reqUser.displayName} size="md" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-white truncate">{reqUser.displayName}</p>
+                          <p className="text-xs text-zinc-500">@{reqUser.username} requested to follow you</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            profile &&
+                            void runAction(f.id, () => acceptFollowRequest(profile, reqUser.uid), 'Follow approved')
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-[#FF6A00] text-xs font-semibold text-white"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void runAction(f.id, () => unfollowUser(reqUser.uid, uid!, false), 'Declined')}
+                          className="px-3 py-1.5 rounded-lg bg-white/8 text-xs font-medium text-zinc-300"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {outgoingReqs.length > 0 && (
+              <div className="space-y-3">
+                <h2 className="text-sm font-semibold text-zinc-300">Outgoing Friend Requests ({outgoingReqs.length})</h2>
+                {outgoingReqs.map((r) => {
+                  const target = userMap.get(r.toUid);
+                  if (!target) return null;
+                  return renderUserRow(target);
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'followers' && (
+          activeFollowers.length === 0 ? (
+            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+              <UserCheck className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm text-zinc-300">No followers yet</p>
+            </div>
+          ) : (
+            activeFollowers
+              .map((f) => userMap.get(f.followerId))
+              .filter((u): u is UserProfile => Boolean(u) && matchSearch(u))
+              .map((u) => renderUserRow(u))
+          )
+        )}
+
+        {tab === 'following' && (
+          following.length === 0 ? (
+            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+              <UserPlus className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm text-zinc-300">You are not following anyone yet</p>
+            </div>
+          ) : (
+            following
+              .map((f) => userMap.get(f.targetId))
+              .filter((u): u is UserProfile => Boolean(u) && matchSearch(u))
+              .map((u) => renderUserRow(u))
+          )
+        )}
+
+        {tab === 'discover' && (
+          discoverUsers.length === 0 ? (
+            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center text-sm text-zinc-400">
+              No matching users found.
+            </div>
+          ) : (
+            discoverUsers.map((u) => renderUserRow(u))
+          )
+        )}
+
+        {tab === 'blocked' && (
+          blocks.length === 0 ? (
+            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+              <Ban className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm text-zinc-300">No blocked accounts</p>
+            </div>
+          ) : (
+            blocks
+              .map((b) => userMap.get(b.blockedId))
+              .filter((u): u is UserProfile => Boolean(u))
+              .map((u) => renderUserRow(u))
+          )
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState) void confirmState.onConfirm();
+        }}
+      />
+    </div>
+  );
+}
