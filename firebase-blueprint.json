@@ -25,6 +25,7 @@
         "theme": { "type": "string", "enum": ["obsidian", "ember", "crimson", "midnight", "solar"] },
         "profilePrivacy": { "type": "string", "enum": ["public", "private"] },
         "lastSeenPrivacy": { "type": "string", "enum": ["everyone", "friends", "nobody"] },
+        "showLastSeen": { "type": "boolean" },
         "messagePrivacy": { "type": "string", "enum": ["everyone", "friends", "nobody"] },
         "online": { "type": "boolean" },
         "isPremium": { "type": "boolean" },
@@ -373,11 +374,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "reporterId", "targetUid", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "Presence": {
+      "title": "Presence",
+      "description": "Minimal online/last-seen presence state without profile PII, guarded by showLastSeen privacy.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "online": { "type": "boolean" },
+        "showLastSeen": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["everyone", "friends", "nobody"] },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "online", "showLastSeen", "visibility", "lastSeen", "updatedAt"]
     }
   },
   "firestore": {
-    "/usernames/{usernameLower}": { "schema": { "$ref": "#/entities/Username" }, "description": "Unique lowercase username claims." },
-    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Public user profiles (PII-isolated)." },
+    "/usernames/{usernameLower}": { "schema": { "$ref": "#/entities/Username" }, "description": "Unique lowercase username claims (listing restricted to admins)." },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles (listing restricted to admins)." },
+    "/presence/{uid}": { "schema": { "$ref": "#/entities/Presence" }, "description": "Privacy-guarded online/last-seen status (no names/PII; listing restricted to admins)." },
     "/usersPrivate/{uid}": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Private user email & settings." },
     "/admins/{uid}": { "schema": "string", "description": "Server-assigned admin UIDs." },
     "/wallets/{uid}": { "schema": { "$ref": "#/entities/Wallet" }, "description": "User DEMO STARS wallets." },

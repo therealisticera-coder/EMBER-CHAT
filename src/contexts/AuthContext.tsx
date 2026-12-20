@@ -34,12 +34,19 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, OWNER_EMAIL, testConnection } from '../firebase/config';
-import type { UserPrivate, UserProfile, Wallet } from '../types';
+import type { PresenceRecord, UserPrivate, UserProfile, Wallet } from '../types';
 import { USERNAME_REGEX } from '../utils/format';
+import {
+  getEffectiveShowLastSeen,
+  getEffectiveVisibility,
+  PRESENCE_HEARTBEAT_MS,
+  PRESENCE_IDLE_MS,
+} from '../utils/presence';
 
 interface AuthContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
+  myPresence: PresenceRecord | null;
   privateSettings: UserPrivate | null;
   wallet: Wallet | null;
   authReady: boolean;
@@ -62,6 +69,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [myPresence, setMyPresence] = useState<PresenceRecord | null>(null);
   const [privateSettings, setPrivateSettings] = useState<UserPrivate | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [hasAdminDoc, setHasAdminDoc] = useState(false);
@@ -77,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setFirebaseUser(user);
       if (!user) {
         setProfile(null);
+        setMyPresence(null);
         setPrivateSettings(null);
         setWallet(null);
         setHasAdminDoc(false);
@@ -147,35 +156,126 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     );
 
+    const unsubPresence = onSnapshot(
+      doc(db, 'presence', uid),
+      (snap) => {
+        setMyPresence(snap.exists() ? (snap.data() as PresenceRecord) : null);
+      },
+      () => {
+        setMyPresence(null);
+      }
+    );
+
     return () => {
       unsubProfile();
       unsubPrivate();
       unsubWallet();
+      unsubPresence();
     };
   }, [authReady, uid]);
 
-  // Presence: set online on mount and offline on unload
-  useEffect(() => {
-    if (!uid || !emailVerified || !profile) return;
-    updateDoc(doc(db, 'users', uid), {
-      online: true,
-      lastSeen: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }).catch(() => {});
+  const showLastSeenSetting = getEffectiveShowLastSeen(profile);
+  const visibilitySetting = getEffectiveVisibility(showLastSeenSetting, profile?.lastSeenPrivacy);
 
-    const handleOffline = () => {
-      updateDoc(doc(db, 'users', uid), {
-        online: false,
+  // Presence: reliable active heartbeat, inactivity timeout, visibility change, and unload handling
+  useEffect(() => {
+    if (!uid || !emailVerified || !profile?.uid) return;
+
+    let lastActivityAt = Date.now();
+    let currentOnline: boolean | null = null;
+    let lastWriteAt = 0;
+
+    const writePresence = (isOnline: boolean, force = false) => {
+      const now = Date.now();
+      if (!force && currentOnline === isOnline && now - lastWriteAt < 45_000) return;
+      currentOnline = isOnline;
+      lastWriteAt = now;
+
+      setDoc(doc(db, 'presence', uid), {
+        uid,
+        online: isOnline,
+        showLastSeen: showLastSeenSetting,
+        visibility: visibilitySetting,
         lastSeen: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }).catch(() => {});
+
+      if (showLastSeenSetting) {
+        updateDoc(doc(db, 'users', uid), {
+          online: isOnline,
+          lastSeen: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      } else {
+        updateDoc(doc(db, 'users', uid), {
+          online: false,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
     };
 
-    window.addEventListener('beforeunload', handleOffline);
-    return () => {
-      window.removeEventListener('beforeunload', handleOffline);
+    const isTabActive = () =>
+      document.visibilityState === 'visible' &&
+      navigator.onLine !== false &&
+      Date.now() - lastActivityAt < PRESENCE_IDLE_MS;
+
+    // Initial write on mount / privacy setting change
+    writePresence(document.visibilityState === 'visible' && navigator.onLine !== false, true);
+
+    const handleActivity = () => {
+      lastActivityAt = Date.now();
+      if (document.visibilityState === 'visible' && currentOnline !== true) {
+        writePresence(true, true);
+      }
     };
-  }, [uid, emailVerified, profile?.uid]);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        writePresence(false, true);
+      } else {
+        lastActivityAt = Date.now();
+        writePresence(true, true);
+      }
+    };
+
+    const handleOffline = () => {
+      writePresence(false, true);
+    };
+
+    const handleOnline = () => {
+      lastActivityAt = Date.now();
+      if (document.visibilityState === 'visible') {
+        writePresence(true, true);
+      }
+    };
+
+    const heartbeat = window.setInterval(() => {
+      writePresence(isTabActive(), false);
+    }, PRESENCE_HEARTBEAT_MS);
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('scroll', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handleOffline);
+    window.addEventListener('beforeunload', handleOffline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      window.clearInterval(heartbeat);
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('scroll', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handleOffline);
+      window.removeEventListener('beforeunload', handleOffline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [uid, emailVerified, profile?.uid, showLastSeenSetting, visibilitySetting]);
 
   const isAdmin =
     Boolean(firebaseUser?.emailVerified) &&
@@ -258,6 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         theme: 'ember',
         profilePrivacy: 'public',
         lastSeenPrivacy: 'everyone',
+        showLastSeen: true,
         messagePrivacy: 'everyone',
         online: true,
         isPremium: false,
@@ -269,6 +370,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         giftsReceivedCount: 0,
         lastSeen: serverTimestamp(),
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'presence', user.uid), {
+        uid: user.uid,
+        online: true,
+        showLastSeen: true,
+        visibility: 'everyone',
+        lastSeen: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
@@ -300,11 +410,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     if (auth.currentUser && profile) {
-      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-        online: false,
-        lastSeen: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      const currentUid = auth.currentUser.uid;
+      const showLastSeen = getEffectiveShowLastSeen(profile);
+      const visibility = getEffectiveVisibility(showLastSeen, profile.lastSeenPrivacy);
+      await Promise.all([
+        setDoc(doc(db, 'presence', currentUid), {
+          uid: currentUid,
+          online: false,
+          showLastSeen,
+          visibility,
+          lastSeen: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {}),
+        updateDoc(doc(db, 'users', currentUid), {
+          online: false,
+          ...(showLastSeen ? { lastSeen: serverTimestamp() } : {}),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {}),
+      ]);
     }
     await signOut(auth);
   }, [profile]);
@@ -410,6 +533,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (profile) {
       const batch = writeBatch(db);
       batch.delete(doc(db, 'usernames', profile.usernameLower));
+      batch.delete(doc(db, 'presence', myUid));
       batch.delete(doc(db, 'usersPrivate', myUid));
       batch.delete(doc(db, 'users', myUid));
       await batch.commit().catch(() => {});
@@ -444,6 +568,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         firebaseUser,
         profile,
+        myPresence,
         privateSettings,
         wallet,
         authReady: authReady && (!firebaseUser || profileLoaded),

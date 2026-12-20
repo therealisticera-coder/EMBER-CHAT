@@ -20,6 +20,7 @@ import { BrandMark } from '../components/BrandMark';
 import { Avatar, UserBadges } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
 import type { NavSection } from '../types';
+import { isPresenceActive } from '../utils/presence';
 
 interface AppShellProps {
   active: NavSection;
@@ -64,7 +65,7 @@ export function AppShell({
   unreadChats,
   children,
 }: AppShellProps) {
-  const { profile, wallet, isAdmin } = useAuth();
+  const { profile, myPresence, wallet, isAdmin } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const navItems: NavItem[] = isAdmin
@@ -147,7 +148,7 @@ export function AppShell({
               onClick={() => handleNav('profile')}
               className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-white/5 transition-colors text-left"
             >
-              <Avatar src={profile.photoURL} name={profile.displayName} size="sm" online={profile.online} showOnline />
+              <Avatar src={profile.photoURL} name={profile.displayName} size="sm" online={isPresenceActive(myPresence)} showOnline />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1 min-w-0">
                   <span className="text-sm font-medium text-white truncate">{profile.displayName}</span>

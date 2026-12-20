@@ -5,6 +5,7 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -25,6 +26,7 @@ import { useToast } from '../contexts/ToastContext';
 import { unblockUser } from '../services/social';
 import type { BlockEdge, PrivacyLevel, ProfilePrivacy, ThemeId, WallpaperId } from '../types';
 import { extractErrorMessage } from '../utils/format';
+import { getEffectiveShowLastSeen, getEffectiveVisibility } from '../utils/presence';
 
 export function SettingsPage() {
   const {
@@ -39,6 +41,7 @@ export function SettingsPage() {
 
   const [profilePrivacy, setProfilePrivacy] = useState<ProfilePrivacy>('public');
   const [lastSeenPrivacy, setLastSeenPrivacy] = useState<PrivacyLevel>('everyone');
+  const [showLastSeen, setShowLastSeen] = useState(true);
   const [messagePrivacy, setMessagePrivacy] = useState<PrivacyLevel>('everyone');
   const [theme, setTheme] = useState<ThemeId>('ember');
   const [notificationSound, setNotificationSound] = useState(true);
@@ -55,6 +58,7 @@ export function SettingsPage() {
     if (profile) {
       setProfilePrivacy(profile.profilePrivacy);
       setLastSeenPrivacy(profile.lastSeenPrivacy);
+      setShowLastSeen(getEffectiveShowLastSeen(profile));
       setMessagePrivacy(profile.messagePrivacy);
       setTheme(profile.theme);
     }
@@ -82,12 +86,23 @@ export function SettingsPage() {
     if (!profile) return;
     setSaving(true);
     try {
+      const effectiveVisibility = getEffectiveVisibility(showLastSeen, lastSeenPrivacy);
       await Promise.all([
         updateDoc(doc(db, 'users', profile.uid), {
           profilePrivacy,
-          lastSeenPrivacy,
+          lastSeenPrivacy: effectiveVisibility,
+          showLastSeen,
+          ...(showLastSeen ? {} : { online: false }),
           messagePrivacy,
           theme,
+          updatedAt: serverTimestamp(),
+        }),
+        setDoc(doc(db, 'presence', profile.uid), {
+          uid: profile.uid,
+          online: document.visibilityState === 'visible',
+          showLastSeen,
+          visibility: effectiveVisibility,
+          lastSeen: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }),
         updateDoc(doc(db, 'usersPrivate', profile.uid), {
@@ -194,7 +209,11 @@ export function SettingsPage() {
             <span className="text-zinc-400">Last seen visibility</span>
             <select
               value={lastSeenPrivacy}
-              onChange={(e) => setLastSeenPrivacy(e.target.value as PrivacyLevel)}
+              onChange={(e) => {
+                const next = e.target.value as PrivacyLevel;
+                setLastSeenPrivacy(next);
+                setShowLastSeen(next !== 'nobody');
+              }}
               className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
             >
               <option value="everyone">Everyone</option>
@@ -203,6 +222,24 @@ export function SettingsPage() {
             </select>
           </label>
         </div>
+
+        <label className="flex items-center justify-between text-sm text-zinc-200 pt-1 cursor-pointer">
+          <span>Show Last Seen</span>
+          <input
+            type="checkbox"
+            checked={showLastSeen}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setShowLastSeen(checked);
+              if (!checked) {
+                setLastSeenPrivacy('nobody');
+              } else if (lastSeenPrivacy === 'nobody') {
+                setLastSeenPrivacy('everyone');
+              }
+            }}
+            className="w-4 h-4 accent-[#FF6A00]"
+          />
+        </label>
 
         <label className="flex items-center justify-between text-sm text-zinc-200 pt-1 cursor-pointer">
           <span>Hide profile visitor activity</span>

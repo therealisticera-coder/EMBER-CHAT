@@ -86,7 +86,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'username', 'usernameLower', 'displayName', 'bio', 'photoURL',
-          'theme', 'profilePrivacy', 'lastSeenPrivacy', 'messagePrivacy',
+          'theme', 'profilePrivacy', 'lastSeenPrivacy', 'showLastSeen', 'messagePrivacy',
           'online', 'isPremium', 'isVerified', 'isSuspended',
           'followersCount', 'followingCount', 'friendsCount', 'giftsReceivedCount',
           'lastSeen', 'createdAt', 'updatedAt', 'suspendedAt', 'suspensionReason'
@@ -100,6 +100,7 @@ service cloud.firestore {
         data.theme in ['obsidian', 'ember', 'crimson', 'midnight', 'solar'] &&
         data.profilePrivacy in ['public', 'private'] &&
         data.lastSeenPrivacy in ['everyone', 'friends', 'nobody'] &&
+        (!('showLastSeen' in data) || data.showLastSeen is bool) &&
         data.messagePrivacy in ['everyone', 'friends', 'nobody'] &&
         data.online is bool &&
         data.isPremium is bool &&
@@ -114,6 +115,19 @@ service cloud.firestore {
         data.updatedAt is timestamp &&
         (!('suspendedAt' in data) || data.suspendedAt == null || data.suspendedAt is timestamp) &&
         (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 300));
+    }
+
+    function isValidPresence(data) {
+      return data.keys().hasAll(['uid', 'online', 'showLastSeen', 'visibility', 'lastSeen', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'online', 'showLastSeen', 'visibility', 'lastSeen', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.online is bool &&
+        data.showLastSeen is bool &&
+        data.visibility in ['everyone', 'friends', 'nobody'] &&
+        ((data.showLastSeen == true && data.visibility in ['everyone', 'friends']) ||
+         (data.showLastSeen == false && data.visibility == 'nobody')) &&
+        data.lastSeen is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidUserPrivate(data) {
@@ -550,7 +564,7 @@ service cloud.firestore {
 
     match /usernames/{usernameLower} {
       allow get: if isSignedIn() && isValidId(usernameLower);
-      allow list: if isSignedIn();
+      allow list: if isAdmin();
       allow create: if isVerified() &&
         isValidUsernameLower(usernameLower) &&
         isValidUsernameDoc(incoming()) &&
@@ -561,7 +575,7 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if isSignedIn() && isValidId(uid);
-      allow list: if isSignedIn();
+      allow list: if isAdmin();
       allow create: if isVerified() &&
         isOwner(uid) &&
         isValidId(uid) &&
@@ -588,7 +602,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'username', 'usernameLower', 'displayName', 'bio', 'photoURL',
-            'theme', 'profilePrivacy', 'lastSeenPrivacy', 'messagePrivacy',
+            'theme', 'profilePrivacy', 'lastSeenPrivacy', 'showLastSeen', 'messagePrivacy',
             'online', 'lastSeen', 'updatedAt'
           ])
         ) ||
@@ -606,6 +620,36 @@ service cloud.firestore {
         ) ||
         isAdmin()
       );
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    match /presence/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        isOwner(uid) ||
+        isAdmin() ||
+        (resource != null && resource.data.showLastSeen == true && (
+          resource.data.visibility == 'everyone' ||
+          (resource.data.visibility == 'friends' && (
+            exists(/databases/$(database)/documents/friendships/$(uid + '_' + request.auth.uid)) ||
+            exists(/databases/$(database)/documents/friendships/$(request.auth.uid + '_' + uid))
+          ))
+        ))
+      );
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isOwner(uid) &&
+        isValidId(uid) &&
+        isValidPresence(incoming()) &&
+        incoming().uid == uid &&
+        incoming().lastSeen == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isOwner(uid) &&
+        isValidId(uid) &&
+        isValidPresence(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().lastSeen == request.time &&
+        incoming().updatedAt == request.time;
       allow delete: if isOwner(uid) || isAdmin();
     }
 

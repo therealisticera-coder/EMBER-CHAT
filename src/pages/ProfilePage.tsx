@@ -3,6 +3,7 @@ import { updateProfile } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -33,11 +34,13 @@ import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
 import { useToast } from '../contexts/ToastContext';
+import { useNow, usePresenceMap } from '../hooks/usePresence';
 import { ensureDirectChat } from '../services/chat';
 import { uploadProfileImage } from '../services/profile';
 import { submitReport } from '../services/social';
 import type { ChannelRecord, ThemeId, UserGift, UserProfile } from '../types';
-import { extractErrorMessage, formatBytes, formatRelativeTime } from '../utils/format';
+import { extractErrorMessage, formatBytes, makePairId } from '../utils/format';
+import { canViewPresence, formatLastSeenStatus, isPresenceActive } from '../utils/presence';
 import { validateImageFile } from '../utils/storageUpload';
 
 interface ProfilePageProps {
@@ -55,12 +58,26 @@ const THEME_OPTIONS: { id: ThemeId; label: string; className: string }[] = [
 ];
 
 export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: ProfilePageProps) {
-  const { profile: myProfile } = useAuth();
+  const { profile: myProfile, isAdmin } = useAuth();
   const { startCall } = useCall();
   const { showToast } = useToast();
+  const nowMs = useNow(30_000);
 
   const target = viewingUser || myProfile;
   const isMe = Boolean(target && myProfile && target.uid === myProfile.uid);
+  const [isFriend, setIsFriend] = useState(false);
+
+  const presenceIds = target?.uid ? [target.uid] : [];
+  const presenceMap = usePresenceMap(presenceIds, Boolean(target?.uid));
+  const targetPresence = target?.uid ? presenceMap[target.uid] : null;
+  const canShowStatus = canViewPresence({
+    viewerUid: myProfile?.uid,
+    isAdmin,
+    targetUid: target?.uid,
+    presence: targetPresence,
+    isFriend,
+  });
+  const statusText = canShowStatus ? formatLastSeenStatus(targetPresence, nowMs) : '';
 
   const [gifts, setGifts] = useState<UserGift[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
@@ -80,6 +97,24 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Harassment or abuse');
   const [reportDetails, setReportDetails] = useState('');
+
+  useEffect(() => {
+    if (!myProfile?.uid || !target?.uid || isMe) {
+      setIsFriend(false);
+      return;
+    }
+    let active = true;
+    getDoc(doc(db, 'friendships', makePairId(myProfile.uid, target.uid)))
+      .then((snap) => {
+        if (active) setIsFriend(snap.exists());
+      })
+      .catch(() => {
+        if (active) setIsFriend(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [myProfile?.uid, target?.uid, isMe]);
 
   useEffect(() => {
     if (!avatarFile) {
@@ -270,14 +305,21 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       <section className={`rounded-2xl border border-white/10 bg-gradient-to-br ${activeTheme.className} p-6 sm:p-8 space-y-6`}>
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
-            <Avatar src={target.photoURL} name={target.displayName} size="xl" online={target.online} showOnline />
+            <Avatar
+              src={target.photoURL}
+              name={target.displayName}
+              size="xl"
+              online={canShowStatus && isPresenceActive(targetPresence, nowMs)}
+              showOnline={canShowStatus}
+            />
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-2xl sm:text-3xl font-bold text-white">{target.displayName}</h1>
                 <UserBadges isVerified={target.isVerified} isPremium={target.isPremium} size="md" />
               </div>
               <p className="text-sm text-zinc-300">
-                @{target.username} · {target.online ? 'Online' : `Last seen ${formatRelativeTime(target.lastSeen)}`}
+                @{target.username}
+                {statusText ? ` · ${statusText}` : ''}
               </p>
               <div className="flex items-center gap-3 text-xs text-zinc-400 pt-1 flex-wrap">
                 {target.isVerified && (

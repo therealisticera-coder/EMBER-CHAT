@@ -26,18 +26,20 @@ import { Avatar } from '../components/Avatar';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useUserProfilesByIds } from '../hooks/usePresence';
 import {
   sendGiftTransaction,
   submitStarPurchaseRequest,
   uploadStarProof,
 } from '../services/gifts';
 import type {
+  DirectChat,
+  Friendship,
   GiftCatalogItem,
   GiftCategory,
   StarPurchaseRequest,
   StarTransaction,
   UserGift,
-  UserProfile,
 } from '../types';
 import { playGiftChime } from '../utils/audio';
 import { extractErrorMessage, formatRelativeTime, safeUrl } from '../utils/format';
@@ -53,7 +55,7 @@ export function StarsGiftsPage() {
   const [category, setCategory] = useState<'all' | GiftCategory>('all');
   const [catalog, setCatalog] = useState<GiftCatalogItem[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
-  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [knownRecipientUids, setKnownRecipientUids] = useState<string[]>([]);
   const [transactions, setTransactions] = useState<StarTransaction[]>([]);
   const [requests, setRequests] = useState<StarPurchaseRequest[]>([]);
   const [allGifts, setAllGifts] = useState<UserGift[]>([]);
@@ -107,14 +109,34 @@ export function StarsGiftsPage() {
       () => {}
     );
     void Promise.all([
-      getDocs(query(collection(db, 'users'), limit(150))),
+      getDocs(query(collection(db, 'friendships'), where('members', 'array-contains', profile.uid), limit(50))),
+      getDocs(query(collection(db, 'chats'), where('participants', 'array-contains', profile.uid), limit(50))),
       getDocs(query(collection(db, 'userGifts'), orderBy('createdAt', 'desc'), limit(150))),
-    ]).then(([uSnap, gSnap]) => {
-      setUsers(uSnap.docs.map((d) => d.data() as UserProfile));
-      setAllGifts(gSnap.docs.map((d) => d.data() as UserGift));
+    ]).then(([fSnap, cSnap, gSnap]) => {
+      const gifts = gSnap.docs.map((d) => d.data() as UserGift);
+      setAllGifts(gifts);
+      const ids = new Set<string>([profile.uid]);
+      fSnap.docs.forEach((d) => {
+        const f = d.data() as Friendship;
+        const peer = f.uidA === profile.uid ? f.uidB : f.uidA;
+        if (peer) ids.add(peer);
+      });
+      cSnap.docs.forEach((d) => {
+        const c = d.data() as DirectChat;
+        const peer = c.participants.find((id) => id !== profile.uid);
+        if (peer) ids.add(peer);
+      });
+      setKnownRecipientUids(Array.from(ids));
     });
     return () => { uCat(); uTx(); uReq(); };
   }, [authReady, profile?.uid]);
+
+  const userMap = useUserProfilesByIds(knownRecipientUids, authReady && Boolean(profile?.uid));
+  const users = useMemo(() => {
+    const list = Array.from(userMap.values());
+    if (profile && !userMap.has(profile.uid)) list.unshift(profile);
+    return list;
+  }, [userMap, profile]);
 
   const activeCatalog = useMemo(() => catalog.filter((g) => g.active !== false), [catalog]);
   const activeUsers = useMemo(() => users.filter((u) => !u.isSuspended), [users]);

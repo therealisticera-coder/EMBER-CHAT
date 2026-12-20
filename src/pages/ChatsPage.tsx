@@ -43,6 +43,7 @@ import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
 import { useToast } from '../contexts/ToastContext';
+import { useNow, usePresenceMap, useUserProfilesByIds } from '../hooks/usePresence';
 import {
   clearChatHistoryForUser,
   deleteEntireConversationForUser,
@@ -63,6 +64,7 @@ import type {
   ChatMessage,
   ChatMeta,
   DirectChat,
+  Friendship,
   MessageType,
   UserProfile,
   WallpaperId,
@@ -76,6 +78,11 @@ import {
   safeUrl,
   tsToMs,
 } from '../utils/format';
+import {
+  canViewPresence,
+  formatLastSeenStatus,
+  isPresenceActive,
+} from '../utils/presence';
 
 const QUICK_EMOJIS = ['🔥', '❤️', '😂', '👍', '😮', '🎉', '✨', '💯', '🚀', '😎', '🙏', '💎'];
 const REACTIONS = ['🔥', '❤️', '😂', '👍', '😮'];
@@ -94,15 +101,16 @@ interface ChatsPageProps {
 }
 
 export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: ChatsPageProps) {
-  const { profile, authReady } = useAuth();
+  const { profile, authReady, isAdmin } = useAuth();
   const { startCall } = useCall();
   const { showToast } = useToast();
   const uid = profile?.uid || '';
+  const nowMs = useNow(30_000);
 
   const [chats, setChats] = useState<DirectChat[]>([]);
+  const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [metas, setMetas] = useState<Record<string, ChatMeta>>({});
   const [peerMetas, setPeerMetas] = useState<Record<string, ChatMeta>>({});
-  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [calls, setCalls] = useState<CallRecord[]>([]);
 
   const [selectedChatId, setSelectedChatId] = useState<string | null>(initialChatId || null);
@@ -147,12 +155,16 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
     }
   }, [initialChatId, onClearInitial]);
 
-  // Users directory
+  // Friends list (used with existing chat peers; avoids enumerating unrelated users)
   useEffect(() => {
     if (!authReady || !uid) return;
-    return onSnapshot(query(collection(db, 'users'), limit(100)), (snap) => {
-      setAllUsers(snap.docs.map((d) => d.data() as UserProfile));
-    });
+    return onSnapshot(
+      query(collection(db, 'friendships'), where('members', 'array-contains', uid), limit(100)),
+      (snap) => {
+        setFriendships(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Friendship, 'id'>) })));
+      },
+      () => {}
+    );
   }, [authReady, uid]);
 
   // Direct chats list
@@ -234,11 +246,41 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, selectedChatId]);
 
-  const userMap = useMemo(() => new Map(allUsers.map((u) => [u.uid, u])), [allUsers]);
+  const friendIds = useMemo(
+    () => new Set(friendships.map((f) => (f.uidA === uid ? f.uidB : f.uidA))),
+    [friendships, uid]
+  );
+
+  const knownPeerUids = useMemo(() => {
+    const ids = new Set<string>();
+    chats.forEach((c) => {
+      const p = c.participants.find((id) => id !== uid);
+      if (p) ids.add(p);
+    });
+    friendIds.forEach((id) => ids.add(id));
+    if (initialPeerUid && initialPeerUid !== uid) ids.add(initialPeerUid);
+    return Array.from(ids);
+  }, [chats, friendIds, initialPeerUid, uid]);
+
+  const userMap = useUserProfilesByIds(knownPeerUids, authReady && Boolean(uid));
+  const presenceMap = usePresenceMap(knownPeerUids, authReady && Boolean(uid));
+  const knownPeers = useMemo(() => Array.from(userMap.values()), [userMap]);
+
   const selectedChat = chats.find((c) => c.id === selectedChatId) || null;
   const activePeerId =
     selectedChat?.participants.find((p) => p !== uid) || initialPeerUid || '';
   const activePeer = userMap.get(activePeerId) || null;
+  const activePeerPresence = activePeerId ? presenceMap[activePeerId] : null;
+  const activePeerCanView = canViewPresence({
+    viewerUid: uid,
+    isAdmin,
+    targetUid: activePeerId,
+    presence: activePeerPresence,
+    isFriend: friendIds.has(activePeerId),
+  });
+  const activePeerStatusText = activePeerCanView
+    ? formatLastSeenStatus(activePeerPresence, nowMs)
+    : '';
   const activeMeta = selectedChatId ? metas[selectedChatId] : undefined;
   const activePeerMeta = selectedChatId ? peerMetas[selectedChatId] : undefined;
 
@@ -640,6 +682,14 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
               visibleChats.map((c) => {
                 const peerId = c.participants.find((p) => p !== uid) || '';
                 const peer = userMap.get(peerId);
+                const peerPresence = peerId ? presenceMap[peerId] : null;
+                const peerCanView = canViewPresence({
+                  viewerUid: uid,
+                  isAdmin,
+                  targetUid: peerId,
+                  presence: peerPresence,
+                  isFriend: friendIds.has(peerId),
+                });
                 const meta = metas[c.id];
                 const isSelected = c.id === selectedChatId;
                 return (
@@ -660,8 +710,8 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
                       src={peer?.photoURL}
                       name={peer?.displayName || 'Member'}
                       size="md"
-                      online={peer?.online}
-                      showOnline
+                      online={peerCanView && isPresenceActive(peerPresence, nowMs)}
+                      showOnline={peerCanView}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
@@ -735,8 +785,8 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
                   src={activePeer?.photoURL}
                   name={activePeer?.displayName || 'Member'}
                   size="sm"
-                  online={activePeer?.online}
-                  showOnline
+                  online={activePeerCanView && isPresenceActive(activePeerPresence, nowMs)}
+                  showOnline={activePeerCanView}
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1">
@@ -745,13 +795,11 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
                     </span>
                     <UserBadges isVerified={activePeer?.isVerified} isPremium={activePeer?.isPremium} />
                   </div>
-                  <p className="text-xs text-zinc-400 truncate">
-                    {activePeerMeta?.isTyping
-                      ? 'Typing...'
-                      : activePeer?.online
-                      ? 'Online'
-                      : `Last seen ${formatRelativeTime(activePeer?.lastSeen)}`}
-                  </p>
+                  {(activePeerMeta?.isTyping || activePeerStatusText) && (
+                    <p className="text-xs text-zinc-400 truncate">
+                      {activePeerMeta?.isTyping ? 'Typing...' : activePeerStatusText}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1266,25 +1314,41 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
               </button>
             </div>
             <div className="overflow-y-auto space-y-2 flex-1">
-              {allUsers.filter((u) => u.uid !== uid && !u.isSuspended).length === 0 ? (
-                <p className="text-sm text-zinc-400 text-center py-8">No other members have joined yet.</p>
+              {knownPeers.filter((u) => u.uid !== uid && !u.isSuspended).length === 0 ? (
+                <p className="text-sm text-zinc-400 text-center py-8">No contacts available yet.</p>
               ) : (
-                allUsers
+                knownPeers
                   .filter((u) => u.uid !== uid && !u.isSuspended)
-                  .map((u) => (
-                    <button
-                      key={u.uid}
-                      type="button"
-                      onClick={() => void handleStartNewChat(u)}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-left"
-                    >
-                      <Avatar src={u.photoURL} name={u.displayName} size="sm" online={u.online} showOnline />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-white truncate">{u.displayName}</p>
-                        <p className="text-xs text-zinc-500">@{u.username}</p>
-                      </div>
-                    </button>
-                  ))
+                  .map((u) => {
+                    const p = presenceMap[u.uid];
+                    const canShow = canViewPresence({
+                      viewerUid: uid,
+                      isAdmin,
+                      targetUid: u.uid,
+                      presence: p,
+                      isFriend: friendIds.has(u.uid),
+                    });
+                    return (
+                      <button
+                        key={u.uid}
+                        type="button"
+                        onClick={() => void handleStartNewChat(u)}
+                        className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-white/5 text-left"
+                      >
+                        <Avatar
+                          src={u.photoURL}
+                          name={u.displayName}
+                          size="sm"
+                          online={canShow && isPresenceActive(p, nowMs)}
+                          showOnline={canShow}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-white truncate">{u.displayName}</p>
+                          <p className="text-xs text-zinc-500">@{u.username}</p>
+                        </div>
+                      </button>
+                    );
+                  })
               )}
             </div>
           </div>
@@ -1302,7 +1366,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
               </button>
             </div>
             <div className="overflow-y-auto space-y-2 flex-1">
-              {allUsers
+              {knownPeers
                 .filter((u) => u.uid !== uid && !u.isSuspended)
                 .map((u) => (
                   <button

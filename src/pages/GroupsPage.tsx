@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   collection,
   limit,
@@ -28,6 +28,7 @@ import { PollCard } from '../components/PollCard';
 import { PollCreatorModal } from '../components/PollCreatorModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useUserProfilesByIds } from '../hooks/usePresence';
 import {
   addMemberToGroup,
   createGroup,
@@ -40,7 +41,7 @@ import {
   toggleGroupMessageReaction,
   voteGroupPoll,
 } from '../services/groupsChannels';
-import type { GroupMember, GroupMessage, GroupRecord, UserProfile } from '../types';
+import type { Friendship, GroupMember, GroupMessage, GroupRecord } from '../types';
 import { extractErrorMessage, formatTime } from '../utils/format';
 
 export function GroupsPage() {
@@ -49,10 +50,10 @@ export function GroupsPage() {
   const uid = profile?.uid || '';
 
   const [groups, setGroups] = useState<GroupRecord[]>([]);
+  const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [messages, setMessages] = useState<GroupMessage[]>([]);
-  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
 
   const [draft, setDraft] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -69,11 +70,20 @@ export function GroupsPage() {
       query(collection(db, 'groups'), where('memberIds', 'array-contains', uid), limit(50)),
       (snap) => setGroups(snap.docs.map((d) => d.data() as GroupRecord))
     );
-    const u2 = onSnapshot(query(collection(db, 'users'), limit(100)), (snap) => {
-      setAllUsers(snap.docs.map((d) => d.data() as UserProfile));
-    });
+    const u2 = onSnapshot(
+      query(collection(db, 'friendships'), where('members', 'array-contains', uid), limit(100)),
+      (snap) => setFriendships(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Friendship, 'id'>) }))),
+      () => {}
+    );
     return () => { u1(); u2(); };
   }, [authReady, uid]);
+
+  const friendUids = useMemo(
+    () => friendships.map((f) => (f.uidA === uid ? f.uidB : f.uidA)).filter(Boolean),
+    [friendships, uid]
+  );
+  const contactMap = useUserProfilesByIds(friendUids, authReady && Boolean(uid));
+  const allUsers = useMemo(() => Array.from(contactMap.values()), [contactMap]);
 
   useEffect(() => {
     if (!authReady || !uid || !selectedId) {

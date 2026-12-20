@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   collection,
   limit,
@@ -22,6 +22,7 @@ import { Avatar, UserBadges } from '../components/Avatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useNow, usePresenceMap, useUserProfilesByIds } from '../hooks/usePresence';
 import { ensureDirectChat } from '../services/chat';
 import {
   acceptFollowRequest,
@@ -37,8 +38,9 @@ import {
 } from '../services/social';
 import type { BlockEdge, FollowEdge, FriendRequest, Friendship, UserProfile } from '../types';
 import { extractErrorMessage } from '../utils/format';
+import { canViewPresence, isPresenceActive } from '../utils/presence';
 
-type TabId = 'friends' | 'requests' | 'followers' | 'following' | 'discover' | 'blocked';
+type TabId = 'friends' | 'requests' | 'followers' | 'following' | 'blocked';
 
 interface FriendsPageProps {
   onOpenChat: (chatId: string, peerUid: string) => void;
@@ -46,12 +48,12 @@ interface FriendsPageProps {
 }
 
 export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
-  const { profile, authReady } = useAuth();
+  const { profile, authReady, isAdmin } = useAuth();
   const { showToast } = useToast();
+  const nowMs = useNow(30_000);
 
   const [tab, setTab] = useState<TabId>('friends');
   const [search, setSearch] = useState('');
-  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [incomingReqs, setIncomingReqs] = useState<FriendRequest[]>([]);
   const [outgoingReqs, setOutgoingReqs] = useState<FriendRequest[]>([]);
@@ -72,9 +74,6 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     if (!authReady || !uid) return;
 
     const unsubs = [
-      onSnapshot(query(collection(db, 'users'), limit(100)), (snap) => {
-        setAllUsers(snap.docs.map((d) => d.data() as UserProfile));
-      }),
       onSnapshot(
         query(collection(db, 'friendships'), where('members', 'array-contains', uid), limit(100)),
         (snap) => setFriendships(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Friendship, 'id'>) })))
@@ -101,14 +100,28 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     return () => unsubs.forEach((u) => u());
   }, [authReady, uid]);
 
-  const userMap = new Map(allUsers.map((u) => [u.uid, u]));
-  const friendIds = new Set(
-    friendships.map((f) => (f.uidA === uid ? f.uidB : f.uidA))
+  const friendIds = useMemo(
+    () => new Set(friendships.map((f) => (f.uidA === uid ? f.uidB : f.uidA))),
+    [friendships, uid]
   );
-  const incomingIds = new Set(incomingReqs.map((r) => r.fromUid));
-  const outgoingIds = new Set(outgoingReqs.map((r) => r.toUid));
-  const followingMap = new Map(following.map((f) => [f.targetId, f]));
-  const blockedIds = new Set(blocks.map((b) => b.blockedId));
+  const incomingIds = useMemo(() => new Set(incomingReqs.map((r) => r.fromUid)), [incomingReqs]);
+  const outgoingIds = useMemo(() => new Set(outgoingReqs.map((r) => r.toUid)), [outgoingReqs]);
+  const followingMap = useMemo(() => new Map(following.map((f) => [f.targetId, f])), [following]);
+  const blockedIds = useMemo(() => new Set(blocks.map((b) => b.blockedId)), [blocks]);
+
+  const relatedUids = useMemo(() => {
+    const ids = new Set<string>();
+    friendIds.forEach((id) => ids.add(id));
+    incomingIds.forEach((id) => ids.add(id));
+    outgoingIds.forEach((id) => ids.add(id));
+    followers.forEach((f) => ids.add(f.followerId));
+    following.forEach((f) => ids.add(f.targetId));
+    blocks.forEach((b) => ids.add(b.blockedId));
+    return Array.from(ids);
+  }, [friendIds, incomingIds, outgoingIds, followers, following, blocks]);
+
+  const userMap = useUserProfilesByIds(relatedUids, authReady && Boolean(uid));
+  const presenceMap = usePresenceMap(relatedUids, authReady && Boolean(uid));
 
   const runAction = async (key: string, fn: () => Promise<void>, successMsg?: string) => {
     setBusyId(key);
@@ -143,6 +156,14 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     const hasIn = incomingIds.has(target.uid);
     const followEdge = followingMap.get(target.uid);
     const isBlocked = blockedIds.has(target.uid);
+    const targetPresence = presenceMap[target.uid];
+    const canShowStatus = canViewPresence({
+      viewerUid: uid,
+      isAdmin,
+      targetUid: target.uid,
+      presence: targetPresence,
+      isFriend,
+    });
 
     return (
       <div
@@ -154,7 +175,13 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
           onClick={() => onViewProfile(target)}
           className="flex items-center gap-3 min-w-0 text-left flex-1"
         >
-          <Avatar src={target.photoURL} name={target.displayName} size="md" online={target.online} showOnline />
+          <Avatar
+            src={target.photoURL}
+            name={target.displayName}
+            size="md"
+            online={canShowStatus && isPresenceActive(targetPresence, nowMs)}
+            showOnline={canShowStatus}
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-1">
               <span className="text-sm font-semibold text-white truncate">{target.displayName}</span>
@@ -349,15 +376,12 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     { id: 'requests', label: 'Requests', count: incomingReqs.length + pendingFollowReqs.length },
     { id: 'followers', label: 'Followers', count: activeFollowers.length },
     { id: 'following', label: 'Following', count: following.length },
-    { id: 'discover', label: 'Discover' },
     { id: 'blocked', label: 'Blocked', count: blocks.length },
   ];
 
   const friendUsers = Array.from(friendIds)
     .map((id) => userMap.get(id))
     .filter((u): u is UserProfile => Boolean(u) && matchSearch(u));
-
-  const discoverUsers = allUsers.filter((u) => u.uid !== uid && !u.isSuspended && matchSearch(u));
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
@@ -406,7 +430,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
               <Users className="w-8 h-8 text-zinc-600 mx-auto" />
               <p className="text-sm font-medium text-zinc-300">No friends yet</p>
-              <p className="text-xs text-zinc-500">Send friend requests from Discover to build your circle.</p>
+              <p className="text-xs text-zinc-500">Your accepted friend connections appear here.</p>
             </div>
           ) : (
             friendUsers.map((u) => renderUserRow(u))
@@ -561,15 +585,6 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
           )
         )}
 
-        {tab === 'discover' && (
-          discoverUsers.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center text-sm text-zinc-400">
-              No matching users found.
-            </div>
-          ) : (
-            discoverUsers.map((u) => renderUserRow(u))
-          )
-        )}
 
         {tab === 'blocked' && (
           blocks.length === 0 ? (

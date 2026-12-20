@@ -35,6 +35,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useNow } from '../hooks/usePresence';
 import {
   adjustUserStars,
   approveStarPurchaseRequest,
@@ -52,6 +53,7 @@ import type {
   GiftCategory,
   GiftRarity,
   GroupRecord,
+  PresenceRecord,
   ReportRecord,
   StarPurchaseRequest,
   StarTransaction,
@@ -69,6 +71,7 @@ import {
   tsToMs,
 } from '../utils/format';
 import { CATEGORY_LABELS } from '../utils/giftCatalog';
+import { formatLastSeenStatus, isPresenceActive } from '../utils/presence';
 import { validateImageFile } from '../utils/storageUpload';
 
 type AdminTab =
@@ -106,12 +109,14 @@ const PAGE_SIZE = 20;
 export function AdminDashboardPage() {
   const { isAdmin, profile } = useAuth();
   const { showToast } = useToast();
+  const nowMs = useNow(30_000);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [presenceMap, setPresenceMap] = useState<Record<string, PresenceRecord>>({});
   const [premReqs, setPremReqs] = useState<StatusRequest[]>([]);
   const [verReqs, setVerReqs] = useState<StatusRequest[]>([]);
   const [starReqs, setStarReqs] = useState<StarPurchaseRequest[]>([]);
@@ -260,7 +265,21 @@ export function AdminDashboardPage() {
         console.warn('Admin wallets stream warning:', err);
       }
     );
-    return () => unsubWallets();
+    const unsubPresence = onSnapshot(
+      query(collection(db, 'presence'), limit(300)),
+      (snap) => {
+        const next: Record<string, PresenceRecord> = {};
+        snap.docs.forEach((d) => {
+          next[d.id] = d.data() as PresenceRecord;
+        });
+        setPresenceMap(next);
+      },
+      () => {}
+    );
+    return () => {
+      unsubWallets();
+      unsubPresence();
+    };
   }, [isAdmin]);
 
   useEffect(() => {
@@ -1627,13 +1646,23 @@ export function AdminDashboardPage() {
                 />
               </div>
               <div className="space-y-2">
-                {filteredUsers.map((u) => (
+                {filteredUsers.map((u) => {
+                  const p = presenceMap[u.uid];
+                  const statusLabel = p ? formatLastSeenStatus(p, nowMs) : '';
+                  const isHiddenFromOthers = p ? !p.showLastSeen : u.lastSeenPrivacy === 'nobody';
+                  return (
                   <div
                     key={u.uid}
                     className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <Avatar src={u.photoURL} name={u.displayName} size="md" />
+                      <Avatar
+                        src={u.photoURL}
+                        name={u.displayName}
+                        size="md"
+                        online={Boolean(p && isPresenceActive(p, nowMs))}
+                        showOnline={Boolean(p)}
+                      />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1">
                           <span className="text-sm font-semibold text-white truncate">{u.displayName}</span>
@@ -1645,6 +1674,8 @@ export function AdminDashboardPage() {
                           <span className="font-mono text-[#FF6A00] tabular-nums">
                             {Math.max(0, Math.floor(Number(walletsMap[u.uid]?.starsBalance || 0))).toLocaleString()} ★
                           </span>
+                          {statusLabel && ` · ${statusLabel}`}
+                          {isHiddenFromOthers && ' · Last seen hidden'}
                         </p>
                       </div>
                     </div>
@@ -1689,7 +1720,8 @@ export function AdminDashboardPage() {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

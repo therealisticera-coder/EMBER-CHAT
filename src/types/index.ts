@@ -29,6 +29,7 @@ export interface UserProfile {
   theme: ThemeId;
   profilePrivacy: ProfilePrivacy;
   lastSeenPrivacy: PrivacyLevel;
+  showLastSeen?: boolean;
   messagePrivacy: PrivacyLevel;
   online: boolean;
   isPremium: boolean;
@@ -43,6 +44,15 @@ export interface UserProfile {
   updatedAt: Timestamp | null;
   suspendedAt?: Timestamp | null;
   suspensionReason?: string;
+}
+
+export interface PresenceRecord {
+  uid: string;
+  online: boolean;
+  showLastSeen: boolean;
+  visibility: PrivacyLevel;
+  lastSeen: Timestamp | null;
+  updatedAt: Timestamp | null;
 }
 
 export interface UserPrivate {

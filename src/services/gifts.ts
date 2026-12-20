@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   increment,
   limit,
@@ -522,23 +523,25 @@ export async function submitStarPurchaseRequest(params: {
       reviewedAt: null,
     });
 
-    // Notify owner admin accounts if discoverable
+    // Notify owner admin account via direct username lookup (no users list query)
     try {
-      const ownerQ = query(collection(db, 'users'), where('usernameLower', '==', 'teamember'), limit(3));
-      const ownerSnap = await getDocs(ownerQ);
-      for (const d of ownerSnap.docs) {
-        await createNotification({
-          recipientId: d.id,
-          actorId: params.user.uid,
-          actorName: params.user.displayName,
-          actorUsername: params.user.username,
-          type: 'star_request',
-          title: 'New Star Purchase Request',
-          body: `@${params.user.username} requested ${amount.toLocaleString()} Stars.`,
-          targetPath: 'admin',
-        });
+      const ownerSnap = await getDoc(doc(db, 'usernames', 'teamember'));
+      if (ownerSnap.exists()) {
+        const ownerUid = String(ownerSnap.data()?.uid || '');
+        if (ownerUid) {
+          await createNotification({
+            recipientId: ownerUid,
+            actorId: params.user.uid,
+            actorName: params.user.displayName,
+            actorUsername: params.user.username,
+            type: 'star_request',
+            title: 'New Star Purchase Request',
+            body: `@${params.user.username} requested ${amount.toLocaleString()} Stars.`,
+            targetPath: 'admin',
+          });
+        }
       }
-      // Fallback: also ignore silently if owner handle differs (admin still sees live count)
+      // Fallback: ignore silently if owner handle differs (admin still sees live count)
       void OWNER_EMAIL;
     } catch {
       // non-fatal notification
