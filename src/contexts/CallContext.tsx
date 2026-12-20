@@ -246,9 +246,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
           setRemoteStream(new MediaStream(remote.getTracks()));
         };
 
+        let callDocReady = false;
+        const bufferedOfferCandidates: RTCIceCandidateInit[] = [];
         pc.onicecandidate = (event) => {
           if (event.candidate) {
-            void addDoc(collection(db, 'calls', callId, 'offerCandidates'), event.candidate.toJSON());
+            const json = event.candidate.toJSON();
+            if (callDocReady) {
+              void addDoc(collection(db, 'calls', callId, 'offerCandidates'), json).catch(() => {});
+            } else {
+              bufferedOfferCandidates.push(json);
+            }
           }
         };
 
@@ -275,6 +282,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
         };
 
         await setDoc(doc(db, 'calls', callId), callData);
+        callDocReady = true;
+        while (bufferedOfferCandidates.length > 0) {
+          const nextCand = bufferedOfferCandidates.shift();
+          if (nextCand) {
+            void addDoc(collection(db, 'calls', callId, 'offerCandidates'), nextCand).catch(() => {});
+          }
+        }
         setActiveCall({ ...callData, createdAt: null, updatedAt: null });
 
         await createNotification({

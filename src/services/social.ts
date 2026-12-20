@@ -4,7 +4,6 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import type { UserProfile } from '../types';
@@ -78,7 +77,13 @@ export async function acceptFollowRequest(target: UserProfile, followerId: strin
   try {
     await runTransaction(db, async (tx) => {
       const edgeSnap = await tx.get(edgeRef);
-      if (!edgeSnap.exists() || edgeSnap.data().status !== 'pending') return;
+      if (
+        !edgeSnap.exists() ||
+        edgeSnap.data().targetId !== target.uid ||
+        edgeSnap.data().status !== 'pending'
+      ) {
+        return;
+      }
       const [followerSnap, targetSnap] = await Promise.all([tx.get(followerRef), tx.get(targetRef)]);
       tx.update(edgeRef, { status: 'active' });
       if (followerSnap.exists()) {
@@ -228,17 +233,42 @@ export async function cancelFriendRequest(fromUid: string, toUid: string) {
 
 export async function rejectFriendRequest(fromUid: string, toUid: string) {
   const reqId = makeEdgeId(fromUid, toUid);
+  const reqRef = doc(db, 'friendRequests', reqId);
   try {
-    await updateDoc(doc(db, 'friendRequests', reqId), {
-      status: 'rejected',
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('Friend request no longer exists.');
+      }
+      const data = reqSnap.data();
+      if (data.toUid !== toUid) {
+        throw new Error('You can only reject friend requests sent to you.');
+      }
+      if (data.status !== 'pending') {
+        throw new Error('This friend request is no longer pending.');
+      }
+      tx.update(reqRef, {
+        status: 'rejected',
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('no longer exists') ||
+        err.message.includes('only reject') ||
+        err.message.includes('no longer pending'))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.UPDATE, `friendRequests/${reqId}`);
   }
 }
 
 export async function acceptFriendRequest(actor: UserProfile, fromUid: string) {
+  if (!actor.uid || !fromUid || actor.uid === fromUid) {
+    throw new Error('Invalid friend request.');
+  }
   const reqId = makeEdgeId(fromUid, actor.uid);
   const pairId = makePairId(actor.uid, fromUid);
   const [uidA, uidB] = [actor.uid, fromUid].sort();
@@ -247,52 +277,77 @@ export async function acceptFriendRequest(actor: UserProfile, fromUid: string) {
   const actorRef = doc(db, 'users', actor.uid);
   const fromRef = doc(db, 'users', fromUid);
   try {
-    await runTransaction(db, async (tx) => {
+    const createdFriendship = await runTransaction(db, async (tx) => {
       const [reqSnap, pairSnap, actorSnap, fromSnap] = await Promise.all([
         tx.get(reqRef),
         tx.get(pairRef),
         tx.get(actorRef),
         tx.get(fromRef),
       ]);
-      if (reqSnap.exists() && reqSnap.data().status === 'pending') {
-        tx.update(reqRef, {
-          status: 'accepted',
+      if (!reqSnap.exists()) {
+        throw new Error('Friend request no longer exists.');
+      }
+      const reqData = reqSnap.data();
+      if (reqData.toUid !== actor.uid) {
+        throw new Error('You can only accept friend requests sent to you.');
+      }
+      if (reqData.status !== 'pending') {
+        if (pairSnap.exists()) return false;
+        throw new Error('This friend request is no longer pending.');
+      }
+
+      tx.update(reqRef, {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
+
+      if (pairSnap.exists()) {
+        return false;
+      }
+
+      tx.set(pairRef, {
+        uidA,
+        uidB,
+        members: [uidA, uidB],
+        createdAt: serverTimestamp(),
+      });
+      if (actorSnap.exists()) {
+        tx.update(actorRef, {
+          friendsCount: Math.max(0, Number(actorSnap.data().friendsCount || 0)) + 1,
           updatedAt: serverTimestamp(),
         });
       }
-      if (!pairSnap.exists()) {
-        tx.set(pairRef, {
-          uidA,
-          uidB,
-          members: [uidA, uidB],
-          createdAt: serverTimestamp(),
+      if (fromSnap.exists()) {
+        tx.update(fromRef, {
+          friendsCount: Math.max(0, Number(fromSnap.data().friendsCount || 0)) + 1,
+          updatedAt: serverTimestamp(),
         });
-        if (actorSnap.exists()) {
-          tx.update(actorRef, {
-            friendsCount: Math.max(0, Number(actorSnap.data().friendsCount || 0)) + 1,
-            updatedAt: serverTimestamp(),
-          });
-        }
-        if (fromSnap.exists()) {
-          tx.update(fromRef, {
-            friendsCount: Math.max(0, Number(fromSnap.data().friendsCount || 0)) + 1,
-            updatedAt: serverTimestamp(),
-          });
-        }
       }
+      return true;
     });
 
-    await createNotification({
-      recipientId: fromUid,
-      actorId: actor.uid,
-      actorName: actor.displayName,
-      actorUsername: actor.username,
-      type: 'friend_accepted',
-      title: 'Friend Request Accepted',
-      body: `@${actor.username} accepted your friend request.`,
-      targetPath: 'friends',
-    });
+    if (createdFriendship) {
+      await createNotification({
+        recipientId: fromUid,
+        actorId: actor.uid,
+        actorName: actor.displayName,
+        actorUsername: actor.username,
+        type: 'friend_accepted',
+        title: 'Friend Request Accepted',
+        body: `@${actor.username} accepted your friend request.`,
+        targetPath: 'friends',
+      });
+    }
   } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Invalid friend request') ||
+        err.message.includes('no longer exists') ||
+        err.message.includes('only accept') ||
+        err.message.includes('no longer pending'))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.WRITE, `friendships/${pairId}`);
   }
 }

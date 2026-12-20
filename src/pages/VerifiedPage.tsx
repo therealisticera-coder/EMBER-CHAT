@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { BadgeCheck, Check, ShieldAlert } from 'lucide-react';
 import { db, OWNER_HANDLE } from '../firebase/config';
 import { useAuth } from '../contexts/AuthContext';
@@ -33,17 +33,28 @@ export function VerifiedPage() {
     if (!profile) return;
     setBusy(true);
     try {
-      await setDoc(doc(db, 'verificationRequests', profile.uid), {
-        uid: profile.uid,
-        username: profile.username,
-        displayName: profile.displayName,
-        note: note.trim().slice(0, 400),
-        status: 'pending',
-        reviewedBy: '',
-        reviewNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const reqRef = doc(db, 'verificationRequests', profile.uid);
+      if (req) {
+        await updateDoc(reqRef, {
+          note: note.trim().slice(0, 400),
+          status: 'pending',
+          reviewedBy: '',
+          reviewNote: '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(reqRef, {
+          uid: profile.uid,
+          username: profile.username,
+          displayName: profile.displayName,
+          note: note.trim().slice(0, 400),
+          status: 'pending',
+          reviewedBy: '',
+          reviewNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       setNote('');
       showToast('Verification request submitted for owner review.', 'success');
     } catch (err) {

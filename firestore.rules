@@ -349,7 +349,7 @@ service cloud.firestore {
         isValidId(data.senderId) &&
         data.type in ['text', 'emoji', 'image', 'video', 'voice', 'document', 'gift', 'call'] &&
         data.text is string && data.text.size() <= 4000 &&
-        data.mediaUrl is string && data.mediaUrl.size() <= 2000 &&
+        isValidUrl(data.mediaUrl) &&
         data.fileName is string && data.fileName.size() <= 180 &&
         data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 30000000 &&
         (!('fileType' in data) || (data.fileType is string && data.fileType.size() <= 120)) &&
@@ -374,6 +374,20 @@ service cloud.firestore {
     function isDirectChatIdForUser(chatId) {
       return isSignedIn() &&
         chatId.matches('^dm_(' + request.auth.uid + '_[a-zA-Z0-9_\\-]+|[a-zA-Z0-9_\\-]+_' + request.auth.uid + ')$');
+    }
+
+    function isPairIdForUser(id) {
+      return isSignedIn() &&
+        id.matches('^(' + request.auth.uid + '_[a-zA-Z0-9_\\-]+|[a-zA-Z0-9_\\-]+_' + request.auth.uid + ')$');
+    }
+
+    function otherMemberUid(data) {
+      return data.uidA == request.auth.uid ? data.uidB : data.uidA;
+    }
+
+    function hasPendingIncomingFriendRequest(otherUid) {
+      return exists(/databases/$(database)/documents/friendRequests/$(otherUid + '_' + request.auth.uid)) &&
+        get(/databases/$(database)/documents/friendRequests/$(otherUid + '_' + request.auth.uid)).data.status == 'pending';
     }
 
     function isChatParticipant(chatId) {
@@ -757,7 +771,7 @@ service cloud.firestore {
     }
 
     match /starTransactions/{txId} {
-      allow get: if isSignedIn() && isValidId(txId) && (existing().userId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(txId) && ((resource != null && existing().userId == request.auth.uid) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isVerified() && isValidId(txId) && isValidStarTransaction(incoming()) &&
         incoming().id == txId &&
@@ -770,7 +784,7 @@ service cloud.firestore {
     }
 
     match /starPurchaseRequests/{reqId} {
-      allow get: if isSignedIn() && isValidId(reqId) && (existing().userId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(reqId) && ((resource != null && existing().userId == request.auth.uid) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if notSuspended() &&
         isValidId(reqId) &&
@@ -802,10 +816,13 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(followId);
       allow list: if isSignedIn();
       allow create: if isVerified() && isValidId(followId) && isValidFollow(incoming()) &&
+        followId == incoming().followerId + '_' + incoming().targetId &&
         incoming().followerId == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update: if isVerified() && isValidId(followId) && isValidFollow(incoming()) &&
         existing().targetId == request.auth.uid &&
+        existing().status == 'pending' &&
+        incoming().status == 'active' &&
         incoming().followerId == existing().followerId &&
         incoming().targetId == existing().targetId &&
         incoming().createdAt == existing().createdAt &&
@@ -814,9 +831,14 @@ service cloud.firestore {
     }
 
     match /friendRequests/{reqId} {
-      allow get: if isSignedIn() && isValidId(reqId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(reqId) && (
+        (resource == null && isPairIdForUser(reqId)) ||
+        (resource != null && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid)) ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin());
       allow create: if isVerified() && isValidId(reqId) && isValidFriendRequest(incoming()) &&
+        reqId == incoming().fromUid + '_' + incoming().toUid &&
         incoming().fromUid == request.auth.uid &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
@@ -824,6 +846,7 @@ service cloud.firestore {
       allow update: if isVerified() && isValidId(reqId) && isValidFriendRequest(incoming()) &&
         existing().toUid == request.auth.uid &&
         existing().status == 'pending' &&
+        incoming().status in ['accepted', 'rejected'] &&
         incoming().fromUid == existing().fromUid &&
         incoming().toUid == existing().toUid &&
         incoming().createdAt == existing().createdAt &&
@@ -833,18 +856,32 @@ service cloud.firestore {
     }
 
     match /friendships/{pairId} {
-      allow get: if isSignedIn() && isValidId(pairId) && (request.auth.uid in existing().members || isAdmin());
+      allow get: if isSignedIn() && isValidId(pairId) && (
+        (resource == null && isPairIdForUser(pairId)) ||
+        (resource != null && request.auth.uid in existing().members) ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (request.auth.uid in resource.data.members || isAdmin());
       allow create: if isVerified() && isValidId(pairId) && isValidFriendship(incoming()) &&
         request.auth.uid in incoming().members &&
+        incoming().uidA < incoming().uidB &&
+        incoming().members[0] == incoming().uidA &&
+        incoming().members[1] == incoming().uidB &&
+        pairId == incoming().uidA + '_' + incoming().uidB &&
+        hasPendingIncomingFriendRequest(otherMemberUid(incoming())) &&
         incoming().createdAt == request.time;
       allow delete: if isSignedIn() && (request.auth.uid in existing().members || isAdmin());
     }
 
     match /blocks/{blockId} {
-      allow get: if isSignedIn() && isValidId(blockId) && (existing().blockerId == request.auth.uid || existing().blockedId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(blockId) && (
+        (resource == null && isPairIdForUser(blockId)) ||
+        (resource != null && (existing().blockerId == request.auth.uid || existing().blockedId == request.auth.uid)) ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (resource.data.blockerId == request.auth.uid || resource.data.blockedId == request.auth.uid || isAdmin());
       allow create: if isVerified() && isValidId(blockId) && isValidBlock(incoming()) &&
+        blockId == incoming().blockerId + '_' + incoming().blockedId &&
         incoming().blockerId == request.auth.uid &&
         incoming().createdAt == request.time;
       allow delete: if isSignedIn() && (existing().blockerId == request.auth.uid || isAdmin());
@@ -936,7 +973,7 @@ service cloud.firestore {
     }
 
     match /groups/{groupId} {
-      allow get: if isSignedIn() && isValidId(groupId) && (request.auth.uid in existing().memberIds || isAdmin());
+      allow get: if isSignedIn() && isValidId(groupId) && ((resource != null && request.auth.uid in existing().memberIds) || isAdmin());
       allow list: if isSignedIn() && (request.auth.uid in resource.data.memberIds || isAdmin());
       allow create: if isVerified() && isValidId(groupId) && isValidGroup(incoming()) &&
         incoming().id == groupId &&
@@ -974,7 +1011,8 @@ service cloud.firestore {
           incoming().uid == uid &&
           incoming().groupId == groupId &&
           incoming().joinedAt == request.time && (
-            get(/databases/$(database)/documents/groups/$(groupId)).data.creatorId == request.auth.uid ||
+            (existsAfter(/databases/$(database)/documents/groups/$(groupId)) &&
+             getAfter(/databases/$(database)/documents/groups/$(groupId)).data.creatorId == request.auth.uid) ||
             isGroupAdmin(groupId) ||
             isAdmin()
           );
@@ -1063,7 +1101,10 @@ service cloud.firestore {
           incoming().channelId == channelId &&
           incoming().joinedAt == request.time && (
             (isOwner(uid) && incoming().role == 'subscriber') ||
-            (isOwner(uid) && get(/databases/$(database)/documents/channels/$(channelId)).data.creatorId == uid && incoming().role == 'owner') ||
+            (isOwner(uid) &&
+             existsAfter(/databases/$(database)/documents/channels/$(channelId)) &&
+             getAfter(/databases/$(database)/documents/channels/$(channelId)).data.creatorId == uid &&
+             incoming().role == 'owner') ||
             isChannelAdmin(channelId) ||
             isAdmin()
           );
@@ -1124,7 +1165,7 @@ service cloud.firestore {
     }
 
     match /calls/{callId} {
-      allow get: if isSignedIn() && isValidId(callId) && (existing().callerId == request.auth.uid || existing().calleeId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(callId) && ((resource != null && (existing().callerId == request.auth.uid || existing().calleeId == request.auth.uid)) || isAdmin());
       allow list: if isSignedIn() && (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid || isAdmin());
       allow create: if isVerified() && isValidId(callId) && isValidCall(incoming()) &&
         incoming().id == callId &&
@@ -1210,7 +1251,7 @@ service cloud.firestore {
     }
 
     match /notifications/{notifId} {
-      allow get: if isSignedIn() && isValidId(notifId) && (existing().recipientId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(notifId) && ((resource != null && existing().recipientId == request.auth.uid) || isAdmin());
       allow list: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isAdmin());
       allow create: if isVerified() && isValidId(notifId) && isValidNotification(incoming()) &&
         incoming().id == notifId &&
@@ -1227,7 +1268,7 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && (existing().reporterId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && isValidId(reportId) && ((resource != null && existing().reporterId == request.auth.uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isVerified() && isValidId(reportId) && isValidReport(incoming()) &&
         incoming().id == reportId &&
