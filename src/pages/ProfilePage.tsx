@@ -34,10 +34,11 @@ import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
 import { useToast } from '../contexts/ToastContext';
 import { ensureDirectChat } from '../services/chat';
+import { uploadProfileImage } from '../services/profile';
 import { submitReport } from '../services/social';
 import type { ChannelRecord, ThemeId, UserGift, UserProfile } from '../types';
 import { extractErrorMessage, formatBytes, formatRelativeTime } from '../utils/format';
-import { sanitizeFileName, uploadWithProgress, validateImageFile } from '../utils/storageUpload';
+import { validateImageFile } from '../utils/storageUpload';
 
 interface ProfilePageProps {
   viewingUser?: UserProfile | null;
@@ -179,18 +180,14 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
     try {
       let nextPhotoURL = removeCurrentAvatar ? '' : myProfile.photoURL || '';
       if (avatarFile) {
-        const mime =
-          avatarMime ||
-          validateImageFile(avatarFile, {
-            allowGif: false,
-            maxBytes: 5 * 1024 * 1024,
-            label: 'Profile picture',
-          });
+        validateImageFile(avatarFile, {
+          allowGif: false,
+          maxBytes: 5 * 1024 * 1024,
+          label: 'Profile picture',
+        });
         setUploadProgress(0);
-        const safeName = sanitizeFileName(avatarFile.name, 60);
-        const storagePath = `avatars/${myProfile.uid}/${Date.now()}_${safeName}`;
         try {
-          nextPhotoURL = await uploadWithProgress(storagePath, avatarFile, mime, (pct) => {
+          nextPhotoURL = await uploadProfileImage(avatarFile, (pct) => {
             setUploadProgress(pct);
           });
         } catch (uploadErr) {

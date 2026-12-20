@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BadgeCheck, Flame } from 'lucide-react';
 import { safeUrl } from '../utils/format';
 
@@ -30,6 +30,10 @@ const DOT_MAP = {
 export function Avatar({ src, name = 'User', size = 'md', online = false, showOnline = false, className = '' }: AvatarProps) {
   const [failed, setFailed] = useState(false);
   const validSrc = safeUrl(src);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [validSrc]);
   const initials = name
     .trim()
     .split(/\s+/)

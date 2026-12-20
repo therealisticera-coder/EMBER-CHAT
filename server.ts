@@ -105,6 +105,36 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction): Pr
   }
 }
 
+async function requireVerifiedUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required. Please sign in to upload a profile picture.' });
+    return;
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing authentication token.' });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    if (decoded.email_verified !== true) {
+      res.status(403).json({ error: 'Please verify your email address before uploading a profile picture.' });
+      return;
+    }
+    if (!decoded.uid || !GIFT_ID_REGEX.test(decoded.uid)) {
+      res.status(401).json({ error: 'Invalid user identity in authentication token.' });
+      return;
+    }
+    // Never trust any client-supplied UID; always derive strictly from the verified token
+    res.locals.verifiedUid = decoded.uid;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired authentication token. Please sign in again.' });
+  }
+}
+
 function handleMulterUpload(req: Request, res: Response, next: NextFunction): void {
   upload.single('image')(req, res, (err: unknown) => {
     if (!err) {
@@ -144,6 +174,40 @@ function uploadBufferToCloudinary(
         invalidate: true,
         resource_type: 'image',
         allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+      },
+      (error, result) => {
+        if (error || !result || !result.secure_url) {
+          reject(error || new Error('Cloudinary did not return an image URL.'));
+          return;
+        }
+        resolve({ secure_url: result.secure_url, public_id: result.public_id });
+      }
+    );
+    stream.end(buffer);
+  });
+}
+
+function uploadProfileBufferToCloudinary(
+  buffer: Buffer,
+  uid: string,
+  config: { cloudName: string; apiKey: string; apiSecret: string }
+): Promise<{ secure_url: string; public_id: string }> {
+  cloudinary.config({
+    cloud_name: config.cloudName,
+    api_key: config.apiKey,
+    api_secret: config.apiSecret,
+    secure: true,
+  });
+
+  const publicId = `avatar_${Date.now()}`;
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: `ember-chat/profiles/${uid}`,
+        public_id: publicId,
+        overwrite: false,
+        resource_type: 'image',
+        allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
       },
       (error, result) => {
         if (error || !result || !result.secure_url) {
@@ -254,6 +318,84 @@ async function startServer(): Promise<void> {
 
         res.status(502).json({
           error: clientMessage,
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/profile/upload-image',
+    requireVerifiedUser,
+    handleMulterUpload,
+    async (req: Request, res: Response): Promise<void> => {
+      const cfg = getCloudinaryConfig();
+      if (!cfg) {
+        res.status(503).json({
+          error: 'Profile picture upload service is not configured yet. Please try again later.',
+        });
+        return;
+      }
+
+      const verifiedUid = typeof res.locals.verifiedUid === 'string' ? res.locals.verifiedUid : '';
+      if (!verifiedUid || !GIFT_ID_REGEX.test(verifiedUid)) {
+        res.status(401).json({ error: 'Invalid authenticated user.' });
+        return;
+      }
+
+      const file = req.file;
+      if (!file || !file.buffer || file.buffer.length === 0) {
+        res.status(400).json({ error: 'No image file received.' });
+        return;
+      }
+
+      if (file.buffer.length >= MAX_GIFT_IMAGE_BYTES) {
+        res.status(413).json({ error: 'Profile picture must be smaller than 5 MB.' });
+        return;
+      }
+
+      const detectedMime = detectImageMime(file.buffer);
+      const allowedProfileMimes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!detectedMime || !allowedProfileMimes.includes(detectedMime)) {
+        res.status(400).json({
+          error: 'Unsupported or invalid image file. Only genuine JPG, JPEG, PNG, or WebP images are allowed.',
+        });
+        return;
+      }
+
+      try {
+        const result = await uploadProfileBufferToCloudinary(file.buffer, verifiedUid, cfg);
+        if (!result.secure_url.startsWith('https://')) {
+          res.status(502).json({ error: 'Image host returned a non-HTTPS URL.' });
+          return;
+        }
+        res.status(200).json({
+          imageUrl: result.secure_url,
+          publicId: result.public_id,
+        });
+      } catch (err) {
+        const rawErr = err as {
+          http_code?: number;
+          name?: string;
+          message?: string;
+          error?: { http_code?: number; name?: string; message?: string };
+        };
+        const httpCode = rawErr?.http_code ?? rawErr?.error?.http_code ?? 502;
+        const errName = rawErr?.name ?? rawErr?.error?.name ?? 'CloudinaryError';
+        const rawMessage = rawErr?.message ?? rawErr?.error?.message ?? 'Cloudinary upload failed.';
+        const safeMessage = rawMessage
+          .replace(cfg.apiSecret, '[REDACTED]')
+          .replace(cfg.apiKey, '[REDACTED]')
+          .split('String to sign')[0]
+          .trim();
+
+        console.error('Cloudinary profile upload error:', {
+          http_code: httpCode,
+          name: errName,
+          message: safeMessage,
+        });
+
+        res.status(502).json({
+          error: 'Failed to upload profile picture. Please try again later.',
         });
       }
     }
