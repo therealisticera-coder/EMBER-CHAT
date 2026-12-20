@@ -218,9 +218,43 @@ async function startServer(): Promise<void> {
           publicId: result.public_id,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Cloudinary upload failed.';
-        console.error('Cloudinary gift upload error:', msg);
-        res.status(502).json({ error: 'Failed to upload image to Cloudinary. Verify your Cloudinary credentials.' });
+        const rawErr = err as {
+          http_code?: number;
+          name?: string;
+          message?: string;
+          error?: { http_code?: number; name?: string; message?: string };
+        };
+        const httpCode = rawErr?.http_code ?? rawErr?.error?.http_code ?? 502;
+        const errName = rawErr?.name ?? rawErr?.error?.name ?? 'CloudinaryError';
+        const rawMessage = rawErr?.message ?? rawErr?.error?.message ?? 'Cloudinary upload failed.';
+        // Never include secrets, full credentials, or signature payloads in logs or responses
+        const safeMessage = rawMessage
+          .replace(cfg.apiSecret, '[REDACTED]')
+          .replace(cfg.apiKey, '[REDACTED]')
+          .split('String to sign')[0]
+          .trim();
+
+        console.error('Cloudinary gift upload error:', {
+          http_code: httpCode,
+          name: errName,
+          message: safeMessage,
+        });
+
+        let clientMessage = `Cloudinary rejected the upload (HTTP ${httpCode}: ${safeMessage}).`;
+        if (/invalid signature|api_secret mismatch/i.test(safeMessage)) {
+          clientMessage =
+            'Cloudinary authentication failed: CLOUDINARY_API_SECRET does not match your CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY (HTTP 401). Copy the full API Secret from Cloudinary Console and update AI Studio Secrets, then restart the app.';
+        } else if (/unknown api key|must supply api_key/i.test(safeMessage)) {
+          clientMessage =
+            'Cloudinary authentication failed: CLOUDINARY_API_KEY was not recognized (HTTP 401). Verify your API Key matches the same Cloudinary account.';
+        } else if (/invalid cloud_name|disabled|not found/i.test(safeMessage)) {
+          clientMessage =
+            'Cloudinary rejected CLOUDINARY_CLOUD_NAME. Verify the Cloud Name in your Cloudinary Dashboard matches AI Studio Secrets.';
+        }
+
+        res.status(502).json({
+          error: clientMessage,
+        });
       }
     }
   );
