@@ -134,6 +134,7 @@ function EmberApp() {
             setPendingChatId(null);
             setPendingPeerUid(null);
           }}
+          onViewProfile={handleViewProfile}
         />
       )}
       {section === 'friends' && (

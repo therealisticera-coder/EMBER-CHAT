@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   collection,
+  doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -12,7 +14,6 @@ import {
   MessageCircle,
   Search,
   UserCheck,
-  UserMinus,
   UserPlus,
   Users,
   X,
@@ -37,10 +38,10 @@ import {
   unfollowUser,
 } from '../services/social';
 import type { BlockEdge, FollowEdge, FriendRequest, Friendship, UserProfile } from '../types';
-import { extractErrorMessage } from '../utils/format';
+import { extractErrorMessage, USERNAME_REGEX } from '../utils/format';
 import { canViewPresence, isPresenceActive } from '../utils/presence';
 
-type TabId = 'friends' | 'requests' | 'followers' | 'following' | 'blocked';
+type TabId = 'friends' | 'requests' | 'followers' | 'following' | 'discover' | 'blocked';
 
 interface FriendsPageProps {
   onOpenChat: (chatId: string, peerUid: string) => void;
@@ -61,6 +62,11 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
   const [following, setFollowing] = useState<FollowEdge[]>([]);
   const [blocks, setBlocks] = useState<BlockEdge[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [discoverQuery, setDiscoverQuery] = useState('');
+  const [discoverBusy, setDiscoverBusy] = useState(false);
+  const [discoverResult, setDiscoverResult] = useState<UserProfile | null>(null);
+  const [discoverError, setDiscoverError] = useState('');
+  const [discoverSearched, setDiscoverSearched] = useState(false);
   const [confirmState, setConfirmState] = useState<{
     title: string;
     description: string;
@@ -121,7 +127,67 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
   }, [friendIds, incomingIds, outgoingIds, followers, following, blocks]);
 
   const userMap = useUserProfilesByIds(relatedUids, authReady && Boolean(uid));
-  const presenceMap = usePresenceMap(relatedUids, authReady && Boolean(uid));
+  const presenceTargetIds = useMemo(() => {
+    if (!discoverResult?.uid || relatedUids.includes(discoverResult.uid)) return relatedUids;
+    return [...relatedUids, discoverResult.uid];
+  }, [relatedUids, discoverResult?.uid]);
+  const presenceMap = usePresenceMap(presenceTargetIds, authReady && Boolean(uid));
+
+  const handleFindUser = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = discoverQuery.trim().replace(/^@/, '');
+    setDiscoverError('');
+    setDiscoverResult(null);
+    setDiscoverSearched(true);
+
+    if (!cleaned) {
+      setDiscoverError('Enter a username to find.');
+      return;
+    }
+
+    if (!USERNAME_REGEX.test(cleaned)) {
+      setDiscoverError('Enter a valid username (3–24 letters, numbers, or underscores).');
+      return;
+    }
+
+    setDiscoverBusy(true);
+    try {
+      const usernameSnap = await getDoc(doc(db, 'usernames', cleaned.toLowerCase()));
+      if (!usernameSnap.exists()) {
+        setDiscoverError(`No user found with username @${cleaned}.`);
+        return;
+      }
+
+      const foundUid = usernameSnap.data()?.uid as string | undefined;
+      if (!foundUid) {
+        setDiscoverError(`No user found with username @${cleaned}.`);
+        return;
+      }
+
+      if (foundUid === uid) {
+        setDiscoverError("That's your own account.");
+        return;
+      }
+
+      const userSnap = await getDoc(doc(db, 'users', foundUid));
+      if (!userSnap.exists()) {
+        setDiscoverError(`No user found with username @${cleaned}.`);
+        return;
+      }
+
+      const foundUser = userSnap.data() as UserProfile;
+      if (foundUser.isSuspended) {
+        setDiscoverError(`No user found with username @${cleaned}.`);
+        return;
+      }
+
+      setDiscoverResult(foundUser);
+    } catch (err) {
+      setDiscoverError(extractErrorMessage(err));
+    } finally {
+      setDiscoverBusy(false);
+    }
+  };
 
   const runAction = async (key: string, fn: () => Promise<void>, successMsg?: string) => {
     setBusyId(key);
@@ -220,7 +286,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                   }
                   className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 whitespace-nowrap"
                 >
-                  {followEdge.status === 'pending' ? 'Follow Requested' : 'Following'}
+                  {followEdge.status === 'pending' ? 'Requested' : 'Following'}
                 </button>
               ) : (
                 <button
@@ -261,10 +327,11 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                       },
                     })
                   }
-                  className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-[#FF3030]/15 text-xs font-medium text-zinc-300 hover:text-[#FF5A5A] inline-flex items-center gap-1 whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-[#FF3030]/15 text-xs font-medium text-zinc-200 hover:text-[#FF5A5A] inline-flex items-center gap-1 whitespace-nowrap"
+                  title="Click to remove friend"
                 >
-                  <UserMinus className="w-3.5 h-3.5" />
-                  Remove
+                  <UserCheck className="w-3.5 h-3.5" />
+                  Friends
                 </button>
               ) : hasOut ? (
                 <button
@@ -276,25 +343,43 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                       'Friend request canceled'
                     )
                   }
-                  className="px-3 py-1.5 rounded-lg bg-white/8 text-xs font-medium text-zinc-300 whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-300 whitespace-nowrap"
+                  title="Click to cancel request"
                 >
-                  Cancel Request
+                  Request Sent
                 </button>
               ) : hasIn ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    profile &&
-                    void runAction(
-                      `fr_${target.uid}`,
-                      () => acceptFriendRequest(profile, target.uid),
-                      `You and @${target.username} are now friends!`
-                    )
-                  }
-                  className="px-3 py-1.5 rounded-lg ember-gradient text-xs font-semibold text-white whitespace-nowrap"
-                >
-                  Accept Friend
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      profile &&
+                      void runAction(
+                        `fr_${target.uid}`,
+                        () => acceptFriendRequest(profile, target.uid),
+                        `You and @${target.username} are now friends!`
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg ember-gradient text-xs font-semibold text-white inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    Accept Request
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runAction(
+                        `fr_${target.uid}`,
+                        () => rejectFriendRequest(target.uid, uid!),
+                        'Request rejected'
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-medium text-zinc-300 inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Reject
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
@@ -376,6 +461,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     { id: 'requests', label: 'Requests', count: incomingReqs.length + pendingFollowReqs.length },
     { id: 'followers', label: 'Followers', count: activeFollowers.length },
     { id: 'following', label: 'Following', count: following.length },
+    { id: 'discover', label: 'Discover' },
     { id: 'blocked', label: 'Blocked', count: blocks.length },
   ];
 
@@ -512,13 +598,20 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                       key={f.id}
                       className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onViewProfile(reqUser)}
+                        className="flex items-center gap-3 min-w-0 text-left"
+                      >
                         <Avatar src={reqUser.photoURL} name={reqUser.displayName} size="md" />
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-white truncate">{reqUser.displayName}</p>
+                          <div className="flex items-center gap-1">
+                            <p className="text-sm font-semibold text-white truncate">{reqUser.displayName}</p>
+                            <UserBadges isVerified={reqUser.isVerified} isPremium={reqUser.isPremium} />
+                          </div>
                           <p className="text-xs text-zinc-500">@{reqUser.username} requested to follow you</p>
                         </div>
-                      </div>
+                      </button>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
@@ -585,6 +678,60 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
           )
         )}
 
+
+        {tab === 'discover' && (
+          <div className="space-y-4">
+            <form
+              onSubmit={(e) => void handleFindUser(e)}
+              className="bg-[#111111] border border-white/8 rounded-2xl p-4 sm:p-5 space-y-3"
+            >
+              <div>
+                <h2 className="text-sm font-semibold text-white">Find by exact username</h2>
+                <p className="text-xs text-zinc-400">
+                  Enter someone&apos;s exact @username to view their profile, follow, or send a friend request.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={discoverQuery}
+                    onChange={(e) => setDiscoverQuery(e.target.value)}
+                    placeholder="Enter username (e.g. alex_ember)"
+                    autoComplete="off"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={discoverBusy}
+                  className="px-5 py-2.5 rounded-xl ember-gradient text-sm font-semibold text-white disabled:opacity-50 shrink-0"
+                >
+                  {discoverBusy ? 'Finding...' : 'Find'}
+                </button>
+              </div>
+            </form>
+
+            {discoverError && (
+              <div className="bg-[#111111] border border-[#FF3030]/25 rounded-2xl p-5 text-sm text-zinc-300">
+                {discoverError}
+              </div>
+            )}
+
+            {discoverResult && renderUserRow(discoverResult)}
+
+            {!discoverSearched && !discoverResult && !discoverError && (
+              <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+                <Search className="w-8 h-8 text-zinc-600 mx-auto" />
+                <p className="text-sm text-zinc-300">Search for a user by their exact username</p>
+                <p className="text-xs text-zinc-500">
+                  Member directories remain private — only exact username lookups are shown here.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
 
         {tab === 'blocked' && (
           blocks.length === 0 ? (

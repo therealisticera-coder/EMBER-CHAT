@@ -98,9 +98,10 @@ interface ChatsPageProps {
   initialChatId?: string | null;
   initialPeerUid?: string | null;
   onClearInitial?: () => void;
+  onViewProfile?: (user: UserProfile) => void;
 }
 
-export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: ChatsPageProps) {
+export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onViewProfile }: ChatsPageProps) {
   const { profile, authReady, isAdmin } = useAuth();
   const { startCall } = useCall();
   const { showToast } = useToast();
@@ -781,25 +782,57 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial }: Cha
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
-                <Avatar
-                  src={activePeer?.photoURL}
-                  name={activePeer?.displayName || 'Member'}
-                  size="sm"
-                  online={activePeerCanView && isPresenceActive(activePeerPresence, nowMs)}
-                  showOnline={activePeerCanView}
-                />
+                {activePeer && onViewProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => onViewProfile(activePeer)}
+                    className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                    aria-label={`Open @${activePeer.username}'s profile`}
+                  >
+                    <Avatar
+                      src={activePeer.photoURL}
+                      name={activePeer.displayName || 'Member'}
+                      size="sm"
+                      online={activePeerCanView && isPresenceActive(activePeerPresence, nowMs)}
+                      showOnline={activePeerCanView}
+                    />
+                  </button>
+                ) : (
+                  <Avatar
+                    src={activePeer?.photoURL}
+                    name={activePeer?.displayName || 'Member'}
+                    size="sm"
+                    online={activePeerCanView && isPresenceActive(activePeerPresence, nowMs)}
+                    showOnline={activePeerCanView}
+                  />
+                )}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 min-w-0">
                     <span className="text-sm font-semibold text-white truncate">
                       {activePeer?.displayName || 'Member'}
                     </span>
                     <UserBadges isVerified={activePeer?.isVerified} isPremium={activePeer?.isPremium} />
                   </div>
-                  {(activePeerMeta?.isTyping || activePeerStatusText) && (
-                    <p className="text-xs text-zinc-400 truncate">
-                      {activePeerMeta?.isTyping ? 'Typing...' : activePeerStatusText}
-                    </p>
-                  )}
+                  <div className="flex items-center gap-1.5 text-xs text-zinc-400 min-w-0">
+                    {activePeer?.username && (
+                      <button
+                        type="button"
+                        onClick={() => onViewProfile?.(activePeer)}
+                        className="text-[#FF6A00] hover:underline truncate shrink-0 max-w-[160px]"
+                        title={`View @${activePeer.username}'s profile`}
+                      >
+                        @{activePeer.username}
+                      </button>
+                    )}
+                    {(activePeerMeta?.isTyping || activePeerStatusText) && (
+                      <>
+                        {activePeer?.username && <span aria-hidden="true" className="text-zinc-600 shrink-0">·</span>}
+                        <span className="truncate">
+                          {activePeerMeta?.isTyping ? 'Typing...' : activePeerStatusText}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 

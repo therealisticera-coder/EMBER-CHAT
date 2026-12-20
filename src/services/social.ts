@@ -14,6 +14,9 @@ import { createNotification } from './notifications';
 // --- FOLLOW SYSTEM (strictly separate from Friends) ---
 
 export async function followUser(actor: UserProfile, target: UserProfile) {
+  if (actor.uid === target.uid) {
+    throw new Error('You cannot follow yourself.');
+  }
   const edgeId = makeEdgeId(actor.uid, target.uid);
   const edgeRef = doc(db, 'follows', edgeId);
   const actorRef = doc(db, 'users', actor.uid);
@@ -141,15 +144,56 @@ export async function unfollowUser(actorUid: string, targetUid: string, _wasActi
 // --- FRIEND SYSTEM ---
 
 export async function sendFriendRequest(actor: UserProfile, target: UserProfile) {
+  if (actor.uid === target.uid) {
+    throw new Error('You cannot send a friend request to yourself.');
+  }
   const reqId = makeEdgeId(actor.uid, target.uid);
+  const reverseReqId = makeEdgeId(target.uid, actor.uid);
+  const pairId = makePairId(actor.uid, target.uid);
+  const reqRef = doc(db, 'friendRequests', reqId);
+  const reverseReqRef = doc(db, 'friendRequests', reverseReqId);
+  const pairRef = doc(db, 'friendships', pairId);
   try {
-    await setDoc(doc(db, 'friendRequests', reqId), {
-      fromUid: actor.uid,
-      toUid: target.uid,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    const needsRecreate = await runTransaction(db, async (tx) => {
+      const [pairSnap, outSnap, inSnap] = await Promise.all([
+        tx.get(pairRef),
+        tx.get(reqRef),
+        tx.get(reverseReqRef),
+      ]);
+      if (pairSnap.exists()) {
+        throw new Error(`You and @${target.username} are already friends.`);
+      }
+      if (outSnap.exists() && outSnap.data().status === 'pending') {
+        throw new Error(`Friend request already sent to @${target.username}.`);
+      }
+      if (inSnap.exists() && inSnap.data().status === 'pending') {
+        throw new Error(`@${target.username} already sent you a friend request. Check Requests to accept it.`);
+      }
+      if (outSnap.exists()) {
+        // Previous request was rejected/stale: delete first so rules allow fresh create
+        tx.delete(reqRef);
+        return true;
+      }
+      tx.set(reqRef, {
+        fromUid: actor.uid,
+        toUid: target.uid,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return false;
     });
+
+    if (needsRecreate) {
+      await setDoc(reqRef, {
+        fromUid: actor.uid,
+        toUid: target.uid,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     await createNotification({
       recipientId: target.uid,
       actorId: actor.uid,
@@ -161,6 +205,14 @@ export async function sendFriendRequest(actor: UserProfile, target: UserProfile)
       targetPath: 'friends',
     });
   } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('cannot send a friend request') ||
+        err.message.includes('already friends') ||
+        err.message.includes('already sent'))
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.CREATE, `friendRequests/${reqId}`);
   }
 }
