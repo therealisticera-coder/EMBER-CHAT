@@ -138,20 +138,38 @@ export async function sendGroupMessage(params: {
   groupId: string;
   sender: UserProfile;
   text: string;
+  type?: 'text' | 'emoji' | 'image' | 'video' | 'voice' | 'document';
+  mediaUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  fileType?: string;
+  mediaPublicId?: string;
+  mediaResourceType?: 'image' | 'video' | 'raw' | '';
   replyTo?: GroupMessage | null;
 }) {
   const messageId = randomId('gmsg');
+  const msgType = params.type || 'text';
   const trimmed = params.text.trim().slice(0, 4000);
   const mentions = Array.from(trimmed.matchAll(/@([a-zA-Z0-9_]{3,24})/g)).map((m) => m[1]).slice(0, 10);
+  const preview =
+    msgType === 'image'
+      ? trimmed || 'Photo'
+      : msgType === 'video'
+      ? trimmed || 'Video'
+      : msgType === 'voice'
+      ? 'Audio message'
+      : msgType === 'document'
+      ? params.fileName || 'Document'
+      : trimmed;
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'groups', params.groupId, 'messages', messageId), {
+    const docData: Record<string, unknown> = {
       id: messageId,
       groupId: params.groupId,
       senderId: params.sender.uid,
       senderName: params.sender.displayName.slice(0, 60),
       senderUsername: params.sender.username.slice(0, 30),
-      type: 'text',
+      type: msgType,
       text: trimmed,
       replyToId: params.replyTo?.id || '',
       replyToText: (params.replyTo?.text || '').slice(0, 200),
@@ -161,9 +179,29 @@ export async function sendGroupMessage(params: {
       unsent: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (params.mediaUrl) {
+      docData.mediaUrl = params.mediaUrl.slice(0, 2000);
+    }
+    if (params.fileName) {
+      docData.fileName = params.fileName.slice(0, 180);
+    }
+    if (typeof params.fileSize === 'number' && params.fileSize >= 0) {
+      docData.fileSize = Math.floor(params.fileSize);
+    }
+    if (params.fileType) {
+      docData.fileType = params.fileType.slice(0, 120);
+    }
+    if (params.mediaPublicId) {
+      docData.mediaPublicId = params.mediaPublicId.slice(0, 300);
+    }
+    if (params.mediaResourceType) {
+      docData.mediaResourceType = params.mediaResourceType;
+    }
+
+    batch.set(doc(db, 'groups', params.groupId, 'messages', messageId), docData);
     batch.update(doc(db, 'groups', params.groupId), {
-      lastMessageText: `${params.sender.displayName}: ${trimmed}`.slice(0, 240),
+      lastMessageText: `${params.sender.displayName}: ${preview}`.slice(0, 240),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();

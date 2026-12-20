@@ -13,9 +13,9 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, storage } from '../firebase/config';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase/config';
 import type { ChatMessage, MessageType, UserProfile, WallpaperId } from '../types';
+import { validateChatAttachmentClient, type UploadedAttachment } from '../utils/attachments';
 import { makeDirectChatId, randomId } from '../utils/format';
 import { createNotification } from './notifications';
 
@@ -98,16 +98,86 @@ export async function ensureDirectChat(me: UserProfile, peer: UserProfile): Prom
   }
 }
 
-export async function uploadChatFile(chatId: string, file: File): Promise<string> {
-  const maxBytes = 25 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    throw new Error('File must be under 25 MB.');
+export async function uploadChatAttachment(params: {
+  scope: 'dm' | 'group';
+  contextId: string;
+  file: File;
+  onProgress?: (percent: number) => void;
+}): Promise<UploadedAttachment> {
+  validateChatAttachmentClient(params.file);
+
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('You must be signed in to upload attachments.');
   }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
-  const path = `chats/${chatId}/${Date.now()}_${safeName}`;
-  const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, file, { contentType: file.type || 'application/octet-stream' });
-  return getDownloadURL(storageRef);
+
+  const idToken = await user.getIdToken();
+  const formData = new FormData();
+  formData.append('scope', params.scope);
+  formData.append('contextId', params.contextId);
+  formData.append('file', params.file);
+
+  return new Promise<UploadedAttachment>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/chat/upload-attachment');
+    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+
+    xhr.upload.onprogress = (evt) => {
+      if (params.onProgress && evt.lengthComputable && evt.total > 0) {
+        params.onProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      let data: Partial<UploadedAttachment> & { error?: string } = {};
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        // non-JSON fallback
+      }
+
+      if (
+        xhr.status >= 200 &&
+        xhr.status < 300 &&
+        typeof data.url === 'string' &&
+        data.url.startsWith('https://') &&
+        typeof data.category === 'string'
+      ) {
+        params.onProgress?.(100);
+        resolve({
+          url: data.url,
+          publicId: data.publicId || '',
+          resourceType: data.resourceType || 'raw',
+          fileName: data.fileName || params.file.name,
+          fileType: data.fileType || params.file.type || 'application/octet-stream',
+          fileExt: data.fileExt || '',
+          fileSize: typeof data.fileSize === 'number' ? data.fileSize : params.file.size,
+          category: data.category,
+        });
+        return;
+      }
+
+      if (data.error) {
+        reject(new Error(data.error));
+        return;
+      }
+      if (xhr.status === 404) {
+        reject(
+          new Error(
+            'Attachment upload backend route (/api/chat/upload-attachment) is unavailable on this host.'
+          )
+        );
+        return;
+      }
+      reject(new Error(`Attachment upload failed (HTTP ${xhr.status}).`));
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading attachment. Please check your connection and try again.'));
+    };
+
+    xhr.send(formData);
+  });
 }
 
 export async function sendChatMessage(params: {
@@ -119,6 +189,9 @@ export async function sendChatMessage(params: {
   mediaUrl?: string;
   fileName?: string;
   fileSize?: number;
+  fileType?: string;
+  mediaPublicId?: string;
+  mediaResourceType?: 'image' | 'video' | 'raw' | '';
   replyTo?: ChatMessage | null;
   forwardedFrom?: string;
   giftPayload?: { giftId?: string; giftName?: string; imageKey?: string; imageUrl?: string; price?: number } | null;
@@ -143,7 +216,7 @@ export async function sendChatMessage(params: {
   try {
     const batch = writeBatch(db);
     const msgRef = doc(db, 'chats', params.chatId, 'messages', messageId);
-    batch.set(msgRef, {
+    const messageDoc: Record<string, unknown> = {
       id: messageId,
       chatId: params.chatId,
       senderId: params.sender.uid,
@@ -166,7 +239,17 @@ export async function sendChatMessage(params: {
       giftPayload: params.giftPayload || null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (params.fileType) {
+      messageDoc.fileType = params.fileType.slice(0, 120);
+    }
+    if (params.mediaPublicId) {
+      messageDoc.mediaPublicId = params.mediaPublicId.slice(0, 300);
+    }
+    if (params.mediaResourceType) {
+      messageDoc.mediaResourceType = params.mediaResourceType;
+    }
+    batch.set(msgRef, messageDoc);
 
     batch.update(doc(db, 'chats', params.chatId), {
       lastMessageText: previewText.slice(0, 240),

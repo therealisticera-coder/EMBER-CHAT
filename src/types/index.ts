@@ -210,6 +210,9 @@ export interface ChatMessage {
   mediaUrl: string;
   fileName: string;
   fileSize: number;
+  fileType?: string;
+  mediaPublicId?: string;
+  mediaResourceType?: 'image' | 'video' | 'raw' | '';
   replyToId: string;
   replyToText: string;
   replyToSender: string;
@@ -278,8 +281,14 @@ export interface GroupMessage {
   senderId: string;
   senderName: string;
   senderUsername: string;
-  type: 'text' | 'emoji' | 'image' | 'system' | 'poll';
+  type: 'text' | 'emoji' | 'image' | 'video' | 'voice' | 'document' | 'system' | 'poll';
   text: string;
+  mediaUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  fileType?: string;
+  mediaPublicId?: string;
+  mediaResourceType?: 'image' | 'video' | 'raw' | '';
   replyToId: string;
   replyToText: string;
   reactions: Record<string, string>;

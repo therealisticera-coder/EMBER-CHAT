@@ -17,7 +17,6 @@ import {
   CornerUpLeft,
   Edit2,
   Eraser,
-  FileText,
   Forward,
   History,
   MessageCircle,
@@ -38,6 +37,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import { Avatar, UserBadges } from '../components/Avatar';
+import { ChatAttachment } from '../components/ChatAttachment';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
@@ -57,7 +57,7 @@ import {
   toggleMessageReaction,
   togglePinMessage,
   unsendMessageForEveryone,
-  uploadChatFile,
+  uploadChatAttachment,
 } from '../services/chat';
 import type {
   CallRecord,
@@ -65,13 +65,12 @@ import type {
   ChatMeta,
   DirectChat,
   Friendship,
-  MessageType,
   UserProfile,
   WallpaperId,
 } from '../types';
+import { ATTACHMENT_ACCEPT } from '../utils/attachments';
 import {
   extractErrorMessage,
-  formatBytes,
   formatDuration,
   formatRelativeTime,
   formatTime,
@@ -132,6 +131,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
   const [activeMsgMenu, setActiveMsgMenu] = useState<string | null>(null);
 
@@ -380,32 +380,44 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
     if (!file || !profile || !selectedChatId || !activePeerId) return;
     e.target.value = '';
     setUploading(true);
+    setUploadProgress(0);
     try {
-      const url = await uploadChatFile(selectedChatId, file);
-      let type: MessageType = 'document';
-      if (file.type.startsWith('image/')) type = 'image';
-      else if (file.type.startsWith('video/')) type = 'video';
-      else if (file.type.startsWith('audio/')) type = 'voice';
+      const uploaded = await uploadChatAttachment({
+        scope: 'dm',
+        contextId: selectedChatId,
+        file,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
 
       await sendChatMessage({
         chatId: selectedChatId,
         sender: profile,
         peerId: activePeerId,
-        type,
+        type: uploaded.category,
         text: draft.trim(),
-        mediaUrl: url,
-        fileName: file.name,
-        fileSize: file.size,
+        mediaUrl: uploaded.url,
+        fileName: uploaded.fileName,
+        fileSize: uploaded.fileSize,
+        fileType: uploaded.fileType,
+        mediaPublicId: uploaded.publicId,
+        mediaResourceType: uploaded.resourceType,
       });
       setDraft('');
-      showToast(`${type === 'document' ? 'Document' : 'Media'} sent.`, 'success');
-    } catch (err) {
       showToast(
-        `Upload failed: ${extractErrorMessage(err)}. Ensure Firebase Storage is enabled in your Firebase Console.`,
-        'error'
+        uploaded.category === 'document'
+          ? 'Document sent.'
+          : uploaded.category === 'voice'
+          ? 'Audio sent.'
+          : uploaded.category === 'video'
+          ? 'Video sent.'
+          : 'Image sent.',
+        'success'
       );
+    } catch (err) {
+      showToast(`Upload failed: ${extractErrorMessage(err)}`, 'error');
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -428,22 +440,32 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
         const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm' });
         const file = new File([blob], `voice_${Date.now()}.webm`, { type: 'audio/webm' });
         setUploading(true);
+        setUploadProgress(0);
         try {
-          const url = await uploadChatFile(selectedChatId, file);
+          const uploaded = await uploadChatAttachment({
+            scope: 'dm',
+            contextId: selectedChatId,
+            file,
+            onProgress: (pct) => setUploadProgress(pct),
+          });
           await sendChatMessage({
             chatId: selectedChatId,
             sender: profile,
             peerId: activePeerId,
             type: 'voice',
             text: 'Voice note',
-            mediaUrl: url,
-            fileName: file.name,
-            fileSize: file.size,
+            mediaUrl: uploaded.url,
+            fileName: uploaded.fileName,
+            fileSize: uploaded.fileSize,
+            fileType: uploaded.fileType,
+            mediaPublicId: uploaded.publicId,
+            mediaResourceType: uploaded.resourceType,
           });
         } catch (err) {
           showToast(`Voice upload failed: ${extractErrorMessage(err)}`, 'error');
         } finally {
           setUploading(false);
+          setUploadProgress(null);
         }
       };
       mr.start();
@@ -478,6 +500,9 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
         mediaUrl: forwardingMsg.mediaUrl,
         fileName: forwardingMsg.fileName,
         fileSize: forwardingMsg.fileSize,
+        fileType: forwardingMsg.fileType,
+        mediaPublicId: forwardingMsg.mediaPublicId,
+        mediaResourceType: forwardingMsg.mediaResourceType,
         forwardedFrom: activePeer?.username || 'member',
       });
       setForwardingMsg(null);
@@ -1093,36 +1118,17 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                               <p className="font-semibold text-sm">{m.giftPayload.giftName}</p>
                               <p className="text-xs opacity-85">{m.text}</p>
                             </div>
-                          ) : m.type === 'image' && safeUrl(m.mediaUrl) ? (
-                            <div className="space-y-1.5">
-                              <img
-                                src={safeUrl(m.mediaUrl)}
-                                alt={m.fileName || 'Image'}
-                                referrerPolicy="no-referrer"
-                                className="rounded-xl max-h-72 object-cover"
-                              />
-                              {m.text && <p>{m.text}</p>}
-                            </div>
-                          ) : m.type === 'video' && safeUrl(m.mediaUrl) ? (
-                            <div className="space-y-1.5">
-                              <video src={safeUrl(m.mediaUrl)} controls className="rounded-xl max-h-72" />
-                              {m.text && <p>{m.text}</p>}
-                            </div>
-                          ) : m.type === 'voice' && safeUrl(m.mediaUrl) ? (
-                            <audio src={safeUrl(m.mediaUrl)} controls className="max-w-[240px]" />
-                          ) : m.type === 'document' && safeUrl(m.mediaUrl) ? (
-                            <a
-                              href={safeUrl(m.mediaUrl)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex items-center gap-2.5 underline-offset-2 hover:underline"
-                            >
-                              <FileText className="w-5 h-5 shrink-0" />
-                              <div className="min-w-0">
-                                <p className="font-medium truncate">{m.fileName || 'Document'}</p>
-                                <p className="text-[11px] opacity-80">{formatBytes(m.fileSize)}</p>
-                              </div>
-                            </a>
+                          ) : (m.type === 'image' || m.type === 'video' || m.type === 'voice' || m.type === 'document') && safeUrl(m.mediaUrl) ? (
+                            <ChatAttachment
+                              type={m.type}
+                              mediaUrl={m.mediaUrl}
+                              fileName={m.fileName}
+                              fileSize={m.fileSize}
+                              fileType={m.fileType}
+                              resourceType={m.mediaResourceType}
+                              caption={m.text}
+                              isMine={isMine}
+                            />
                           ) : (
                             <p className={m.type === 'emoji' ? 'text-3xl leading-snug' : 'whitespace-pre-wrap break-words'}>
                               {m.text}
@@ -1281,15 +1287,37 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
               </div>
             )}
 
+            {/* Composer Upload Progress */}
+            {uploading && uploadProgress !== null && (
+              <div className="px-4 py-2 bg-[#121212] border-t border-white/8 space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>Uploading attachment...</span>
+                  <span className="font-mono tabular-nums text-[#FF6A00]">{uploadProgress}%</span>
+                </div>
+                <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full ember-gradient transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Composer */}
             <form onSubmit={handleSend} className="p-3 bg-[#0b0b0b] border-t border-white/8 flex items-center gap-2">
-              <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={ATTACHMENT_ACCEPT}
+                onChange={handleFileUpload}
+                className="hidden"
+              />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploading}
                 className="p-2.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 disabled:opacity-40"
-                title="Attach image, video, or document"
+                title="Attach image, video, audio, PDF, or document"
                 aria-label="Attach file"
               >
                 <Paperclip className="w-4 h-4" />
@@ -1306,7 +1334,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                 type="text"
                 value={draft}
                 onChange={(e) => handleTypingChange(e.target.value)}
-                placeholder={uploading ? 'Uploading...' : 'Write a message...'}
+                placeholder={uploading ? `Uploading${uploadProgress !== null ? ` ${uploadProgress}%` : ''}...` : 'Write a message...'}
                 maxLength={4000}
                 className="flex-1 px-4 py-2.5 rounded-xl bg-[#151515] border border-white/8 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
               />

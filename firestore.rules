@@ -339,6 +339,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'chatId', 'senderId', 'type', 'text', 'mediaUrl', 'fileName', 'fileSize',
+          'fileType', 'mediaPublicId', 'mediaResourceType',
           'replyToId', 'replyToText', 'replyToSender', 'forwardedFrom',
           'reactions', 'pinned', 'edited', 'unsent', 'deletedFor', 'readBy', 'deliveredTo',
           'giftPayload', 'createdAt', 'updatedAt'
@@ -351,6 +352,9 @@ service cloud.firestore {
         data.mediaUrl is string && data.mediaUrl.size() <= 2000 &&
         data.fileName is string && data.fileName.size() <= 180 &&
         data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 30000000 &&
+        (!('fileType' in data) || (data.fileType is string && data.fileType.size() <= 120)) &&
+        (!('mediaPublicId' in data) || (data.mediaPublicId is string && data.mediaPublicId.size() <= 300)) &&
+        (!('mediaResourceType' in data) || data.mediaResourceType in ['', 'image', 'video', 'raw']) &&
         data.replyToId is string && data.replyToId.size() <= 128 &&
         data.replyToText is string && data.replyToText.size() <= 200 &&
         data.replyToSender is string && data.replyToSender.size() <= 60 &&
@@ -426,14 +430,25 @@ service cloud.firestore {
 
     function isValidGroupMessage(data) {
       return data.keys().hasAll(['id', 'groupId', 'senderId', 'senderName', 'senderUsername', 'type', 'text', 'replyToId', 'replyToText', 'reactions', 'mentions', 'pinned', 'unsent', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'groupId', 'senderId', 'senderName', 'senderUsername', 'type', 'text', 'replyToId', 'replyToText', 'reactions', 'mentions', 'pinned', 'unsent', 'poll', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'groupId', 'senderId', 'senderName', 'senderUsername', 'type', 'text',
+          'mediaUrl', 'fileName', 'fileSize', 'fileType', 'mediaPublicId', 'mediaResourceType',
+          'replyToId', 'replyToText', 'reactions', 'mentions', 'pinned', 'unsent', 'poll',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.id) &&
         isValidId(data.groupId) &&
         isValidId(data.senderId) &&
         data.senderName is string && data.senderName.size() <= 60 &&
         data.senderUsername is string && data.senderUsername.size() <= 30 &&
-        data.type in ['text', 'emoji', 'image', 'system', 'poll'] &&
+        data.type in ['text', 'emoji', 'image', 'video', 'voice', 'document', 'system', 'poll'] &&
         data.text is string && data.text.size() <= 4000 &&
+        (!('mediaUrl' in data) || isValidUrl(data.mediaUrl)) &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 180)) &&
+        (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 30000000)) &&
+        (!('fileType' in data) || (data.fileType is string && data.fileType.size() <= 120)) &&
+        (!('mediaPublicId' in data) || (data.mediaPublicId is string && data.mediaPublicId.size() <= 300)) &&
+        (!('mediaResourceType' in data) || data.mediaResourceType in ['', 'image', 'video', 'raw']) &&
         data.replyToId is string && data.replyToId.size() <= 128 &&
         data.replyToText is string && data.replyToText.size() <= 200 &&
         data.reactions is map && data.reactions.size() <= 50 &&
@@ -991,7 +1006,7 @@ service cloud.firestore {
             incoming().poll.anonymous == existing().poll.anonymous &&
             incoming().poll.closesAtMs == existing().poll.closesAtMs
           ) ||
-          (existing().senderId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'unsent', 'updatedAt'])) ||
+          (existing().senderId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'mediaUrl', 'fileName', 'unsent', 'updatedAt'])) ||
           isGroupAdmin(groupId) ||
           isAdmin()
         );

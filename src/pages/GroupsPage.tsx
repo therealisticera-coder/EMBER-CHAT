@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   collection,
   limit,
@@ -12,6 +12,7 @@ import {
   BarChart2,
   Crown,
   LogOut,
+  Paperclip,
   Pin,
   Plus,
   Send,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import { Avatar } from '../components/Avatar';
+import { ChatAttachment } from '../components/ChatAttachment';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PollCard } from '../components/PollCard';
 import { PollCreatorModal } from '../components/PollCreatorModal';
@@ -41,8 +43,10 @@ import {
   toggleGroupMessageReaction,
   voteGroupPoll,
 } from '../services/groupsChannels';
+import { uploadChatAttachment } from '../services/chat';
 import type { Friendship, GroupMember, GroupMessage, GroupRecord } from '../types';
-import { extractErrorMessage, formatTime } from '../utils/format';
+import { ATTACHMENT_ACCEPT } from '../utils/attachments';
+import { extractErrorMessage, formatTime, safeUrl } from '../utils/format';
 
 export function GroupsPage() {
   const { profile, authReady } = useAuth();
@@ -63,6 +67,9 @@ export function GroupsPage() {
   const [selectedNewMembers, setSelectedNewMembers] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!authReady || !uid) return;
@@ -136,6 +143,41 @@ export function GroupsPage() {
       await sendGroupMessage({ groupId: selectedId, sender: profile, text });
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !profile || !selectedId) return;
+    e.target.value = '';
+    setUploading(true);
+    setUploadProgress(0);
+    try {
+      const uploaded = await uploadChatAttachment({
+        scope: 'group',
+        contextId: selectedId,
+        file,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
+      await sendGroupMessage({
+        groupId: selectedId,
+        sender: profile,
+        text: draft.trim(),
+        type: uploaded.category,
+        mediaUrl: uploaded.url,
+        fileName: uploaded.fileName,
+        fileSize: uploaded.fileSize,
+        fileType: uploaded.fileType,
+        mediaPublicId: uploaded.publicId,
+        mediaResourceType: uploaded.resourceType,
+      });
+      setDraft('');
+      showToast('Attachment sent.', 'success');
+    } catch (err) {
+      showToast(`Upload failed: ${extractErrorMessage(err)}`, 'error');
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -277,6 +319,17 @@ export function GroupsPage() {
                                 await voteGroupPoll(activeGroup.id, m.id, profile, optionIds);
                               }}
                             />
+                          ) : (m.type === 'image' || m.type === 'video' || m.type === 'voice' || m.type === 'document') && safeUrl(m.mediaUrl) ? (
+                            <ChatAttachment
+                              type={m.type}
+                              mediaUrl={m.mediaUrl || ''}
+                              fileName={m.fileName}
+                              fileSize={m.fileSize}
+                              fileType={m.fileType}
+                              resourceType={m.mediaResourceType}
+                              caption={m.text}
+                              isMine={isMine}
+                            />
                           ) : (
                             <p className="whitespace-pre-wrap break-words">{m.text}</p>
                           )}
@@ -311,7 +364,39 @@ export function GroupsPage() {
                   })}
                 </div>
 
+                {uploading && uploadProgress !== null && (
+                  <div className="px-4 py-2 bg-[#121212] border-t border-white/8 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                      <span>Uploading attachment...</span>
+                      <span className="font-mono tabular-nums text-[#FF6A00]">{uploadProgress}%</span>
+                    </div>
+                    <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full ember-gradient transition-all duration-150"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <form onSubmit={handleSend} className="p-3 bg-[#0b0b0b] border-t border-white/8 flex items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ATTACHMENT_ACCEPT}
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    className="p-2.5 rounded-xl bg-[#151515] hover:bg-white/10 border border-white/8 text-zinc-300 hover:text-[#FF6A00] transition-colors disabled:opacity-40"
+                    title="Attach image, video, audio, PDF, or document"
+                    aria-label="Attach file"
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => setShowPollModal(true)}
@@ -325,7 +410,11 @@ export function GroupsPage() {
                     type="text"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    placeholder="Message group (use @username to mention)..."
+                    placeholder={
+                      uploading
+                        ? `Uploading${uploadProgress !== null ? ` ${uploadProgress}%` : ''}...`
+                        : 'Message group (use @username to mention)...'
+                    }
                     className="flex-1 px-4 py-2.5 rounded-xl bg-[#151515] border border-white/8 text-sm text-white"
                   />
                   <button type="submit" className="p-2.5 rounded-xl ember-gradient text-white">
