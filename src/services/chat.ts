@@ -20,6 +20,12 @@ import { makeDirectChatId, randomId } from '../utils/format';
 import { createNotification } from './notifications';
 
 export async function ensureDirectChat(me: UserProfile, peer: UserProfile): Promise<string> {
+  if (!me.uid || !peer.uid) {
+    throw new Error('Both user profiles are required to start a chat.');
+  }
+  if (me.uid === peer.uid) {
+    throw new Error('You cannot start a direct chat with yourself.');
+  }
   const chatId = makeDirectChatId(me.uid, peer.uid);
   const participants = [me.uid, peer.uid].sort();
   try {
@@ -66,7 +72,20 @@ export async function ensureDirectChat(me: UserProfile, peer: UserProfile): Prom
     } else {
       const myMetaRef = doc(db, 'chats', chatId, 'meta', me.uid);
       const myMetaSnap = await getDoc(myMetaRef);
-      if (myMetaSnap.exists() && myMetaSnap.data()?.hiddenFromList) {
+      if (!myMetaSnap.exists()) {
+        await setDoc(myMetaRef, {
+          uid: me.uid,
+          chatId,
+          hiddenFromList: false,
+          clearedAtMs: 0,
+          pinned: false,
+          archived: false,
+          unreadCount: 0,
+          isTyping: false,
+          wallpaper: 'ember-grid',
+          updatedAt: serverTimestamp(),
+        });
+      } else if (myMetaSnap.data()?.hiddenFromList) {
         await updateDoc(myMetaRef, {
           hiddenFromList: false,
           updatedAt: serverTimestamp(),

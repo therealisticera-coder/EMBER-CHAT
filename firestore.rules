@@ -291,6 +291,8 @@ service cloud.firestore {
         isValidId(data.id) &&
         data.type == 'direct' &&
         isBoundedStringList(data.participants, 2) && data.participants.size() == 2 &&
+        data.participants[0] is string && data.participants[1] is string &&
+        data.participants[0] != data.participants[1] &&
         data.lastMessageText is string && data.lastMessageText.size() <= 240 &&
         data.lastMessageType is string && data.lastMessageType.size() <= 32 &&
         data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
@@ -351,8 +353,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isDirectChatIdForUser(chatId) {
+      return isSignedIn() &&
+        chatId.matches('^dm_(' + request.auth.uid + '_[a-zA-Z0-9_\\-]+|[a-zA-Z0-9_\\-]+_' + request.auth.uid + ')$');
+    }
+
     function isChatParticipant(chatId) {
-      return isSignedIn() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/chats/$(chatId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+    }
+
+    function isChatParticipantAfter(chatId) {
+      return isSignedIn() &&
+        existsAfter(/databases/$(database)/documents/chats/$(chatId)) &&
+        request.auth.uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+    }
+
+    function isTargetInChatAfter(chatId, uid) {
+      return existsAfter(/databases/$(database)/documents/chats/$(chatId)) &&
+        uid in getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participants;
     }
 
     function isValidGroup(data) {
@@ -772,11 +792,17 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && (request.auth.uid in existing().participants || isAdmin());
+      allow get: if isSignedIn() && isValidId(chatId) && (
+        (resource == null && isDirectChatIdForUser(chatId)) ||
+        (resource != null && request.auth.uid in existing().participants) ||
+        isAdmin()
+      );
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participants || isAdmin());
       allow create: if isVerified() && isValidId(chatId) && isValidChat(incoming()) &&
         incoming().id == chatId &&
+        isDirectChatIdForUser(chatId) &&
         request.auth.uid in incoming().participants &&
+        (incoming().lastMessageSenderId == '' || incoming().lastMessageSenderId == request.auth.uid) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         incoming().lastMessageAt == request.time;
@@ -786,6 +812,7 @@ service cloud.firestore {
           incoming().participants == existing().participants &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
+          (incoming().lastMessageSenderId == request.auth.uid || incoming().lastMessageSenderId == existing().lastMessageSenderId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])
         ) || isAdmin()
       );
@@ -794,7 +821,10 @@ service cloud.firestore {
       match /meta/{uid} {
         allow get: if isSignedIn() && isValidId(uid) && isChatParticipant(chatId);
         allow list: if isSignedIn() && isChatParticipant(chatId);
-        allow create: if isVerified() && isValidId(uid) && isChatParticipant(chatId) && isValidChatMeta(incoming()) &&
+        allow create: if isVerified() && isValidId(uid) &&
+          isChatParticipantAfter(chatId) &&
+          isTargetInChatAfter(chatId, uid) &&
+          isValidChatMeta(incoming()) &&
           incoming().uid == uid &&
           incoming().chatId == chatId &&
           incoming().updatedAt == request.time;
@@ -805,7 +835,8 @@ service cloud.firestore {
             incoming().updatedAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromList', 'clearedAtMs', 'pinned', 'archived', 'unreadCount', 'isTyping', 'wallpaper', 'updatedAt'])
           ) ||
-          (incoming().uid == existing().uid &&
+          (uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants &&
+            incoming().uid == existing().uid &&
             incoming().chatId == existing().chatId &&
             incoming().updatedAt == request.time &&
             incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromList', 'unreadCount', 'updatedAt'])
