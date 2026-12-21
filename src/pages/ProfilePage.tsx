@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { updateProfile } from 'firebase/auth';
 import {
   collection,
@@ -43,7 +43,7 @@ import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
 import { useToast } from '../contexts/ToastContext';
-import { useNow, usePresenceMap } from '../hooks/usePresence';
+import { useNow, usePresenceMap, useUserProfilesByIds } from '../hooks/usePresence';
 import { ensureDirectChat } from '../services/chat';
 import {
   batchSetGiftProfileVisibility,
@@ -105,6 +105,11 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
 
   const [gifts, setGifts] = useState<UserGift[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
+  const giftSenderIds = useMemo(
+    () => gifts.filter((g) => !g.isAnonymous && g.senderId).map((g) => g.senderId),
+    [gifts]
+  );
+  const giftSenderMap = useUserProfilesByIds(giftSenderIds, giftSenderIds.length > 0);
   const [giftSelectMode, setGiftSelectMode] = useState(false);
   const [selectedGiftIds, setSelectedGiftIds] = useState<Set<string>>(new Set());
   const [showHiddenGifts, setShowHiddenGifts] = useState(false);
@@ -1029,7 +1034,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                       <div className="p-3 space-y-1 flex-1 flex flex-col">
                         <p className="text-sm font-semibold text-white truncate">{g.giftName}</p>
                         <p className="text-xs text-zinc-500 truncate">
-                          From {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`}
+                          From {g.isAnonymous ? 'Anonymous' : `@${giftSenderMap.get(g.senderId)?.username || g.senderUsername}`}
                         </p>
                         {g.message && <p className="text-xs text-zinc-300 line-clamp-2 italic">"{g.message}"</p>}
                         {isMe && !giftSelectMode && (

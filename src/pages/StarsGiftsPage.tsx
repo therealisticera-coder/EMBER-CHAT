@@ -179,7 +179,22 @@ export function StarsGiftsPage() {
     return () => { uCat(); uTx(); uReq(); uRecv(); uSent(); };
   }, [authReady, profile?.uid]);
 
-  const userMap = useUserProfilesByIds(knownRecipientUids, authReady && Boolean(profile?.uid));
+  const giftProfileUids = useMemo(() => {
+    const ids = new Set<string>(knownRecipientUids);
+    receivedGifts.forEach((g) => {
+      if (!g.isAnonymous && g.senderId) ids.add(g.senderId);
+      if (g.recipientId) ids.add(g.recipientId);
+    });
+    sentGifts.forEach((g) => {
+      if (g.recipientId) ids.add(g.recipientId);
+    });
+    allGifts.forEach((g) => {
+      if (g.recipientId) ids.add(g.recipientId);
+    });
+    return Array.from(ids);
+  }, [knownRecipientUids, receivedGifts, sentGifts, allGifts]);
+
+  const userMap = useUserProfilesByIds(giftProfileUids, authReady && Boolean(profile?.uid));
   const users = useMemo(() => {
     const list = Array.from(userMap.values());
     if (profile && !userMap.has(profile.uid)) list.unshift(profile);
@@ -196,16 +211,22 @@ export function StarsGiftsPage() {
   const leaderboard = useMemo(() => {
     const counts = new Map<string, { username: string; count: number; totalValue: number }>();
     allGifts.forEach((g) => {
-      const cur = counts.get(g.recipientId) || { username: g.recipientUsername, count: 0, totalValue: 0 };
+      const liveUser = userMap.get(g.recipientId);
+      const cur = counts.get(g.recipientId) || {
+        username: liveUser?.username || g.recipientUsername,
+        count: 0,
+        totalValue: 0,
+      };
+      if (liveUser?.username) cur.username = liveUser.username;
       cur.count += 1;
       cur.totalValue += g.price;
       counts.set(g.recipientId, cur);
     });
     return Array.from(counts.entries())
-      .map(([uid, info]) => ({ uid, ...info, user: users.find((u) => u.uid === uid) }))
+      .map(([uid, info]) => ({ uid, ...info, user: userMap.get(uid) }))
       .sort((a, b) => b.totalValue - a.totalValue)
       .slice(0, 15);
-  }, [allGifts, users]);
+  }, [allGifts, userMap]);
 
   const handleSendGift = async (e: FormEvent) => {
     e.preventDefault();
@@ -694,8 +715,8 @@ export function StarsGiftsPage() {
                             <p className="text-sm font-semibold text-white truncate">{g.giftName}</p>
                             <p className="text-xs text-zinc-400 truncate">
                               {giftHistSide === 'received'
-                                ? `From ${g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`}`
-                                : `To @${g.recipientUsername}`}{' '}
+                                ? `From ${g.isAnonymous ? 'Anonymous' : `@${userMap.get(g.senderId)?.username || g.senderUsername}`}`
+                                : `To @${userMap.get(g.recipientId)?.username || g.recipientUsername}`}{' '}
                               · {formatRelativeTime(g.createdAt)}
                             </p>
                             {g.message && <p className="text-xs text-zinc-500 truncate italic">"{g.message}"</p>}

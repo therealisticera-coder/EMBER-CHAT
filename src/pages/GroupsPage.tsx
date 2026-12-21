@@ -93,8 +93,19 @@ export function GroupsPage() {
     () => friendships.map((f) => (f.uidA === uid ? f.uidB : f.uidA)).filter(Boolean),
     [friendships, uid]
   );
-  const contactMap = useUserProfilesByIds(friendUids, authReady && Boolean(uid));
-  const allUsers = useMemo(() => Array.from(contactMap.values()), [contactMap]);
+  const memberAndSenderUids = useMemo(
+    () => [
+      ...friendUids,
+      ...members.map((m) => m.uid),
+      ...messages.map((m) => m.senderId),
+    ],
+    [friendUids, members, messages]
+  );
+  const contactMap = useUserProfilesByIds(memberAndSenderUids, authReady && Boolean(uid));
+  const allUsers = useMemo(
+    () => friendUids.map((id) => contactMap.get(id)).filter((u): u is NonNullable<typeof u> => Boolean(u)),
+    [friendUids, contactMap]
+  );
 
   useEffect(() => {
     if (!authReady || !uid || !selectedId) {
@@ -321,7 +332,10 @@ export function GroupsPage() {
                         >
                           {!isMine && (
                             <p className="text-[11px] font-semibold text-[#8B5CF6] mb-0.5">
-                              {m.senderName} <span className="text-zinc-500 font-normal">@{m.senderUsername}</span>
+                              {contactMap.get(m.senderId)?.displayName || m.senderName}{' '}
+                              <span className="text-zinc-500 font-normal">
+                                @{contactMap.get(m.senderId)?.username || m.senderUsername}
+                              </span>
                             </p>
                           )}
                           {m.type === 'poll' && m.poll ? (
@@ -470,7 +484,7 @@ export function GroupsPage() {
                             {mem.role === 'owner' && <Crown className="w-3 h-3 text-[#8B5CF6]" />}
                             {mem.role === 'admin' && <Shield className="w-3 h-3 text-[#3B9EFF]" />}
                           </p>
-                          <p className="text-zinc-500">@{mem.username}</p>
+                          <p className="text-zinc-500">@{contactMap.get(mem.uid)?.username || mem.username}</p>
                         </div>
                         {isGroupAdmin && mem.role !== 'owner' && mem.uid !== uid && (
                           <div className="flex items-center gap-1">

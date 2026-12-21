@@ -10,20 +10,32 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AlertCircle,
   Ban,
   Bell,
+  Check,
   KeyRound,
+  Loader2,
   LogOut,
   Palette,
+  Pencil,
   Save,
   Shield,
   Trash2,
+  X,
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { unblockUser } from '../services/social';
+import {
+  changeUsername,
+  checkUsernameAvailability,
+  normalizeUsernameInput,
+  validateUsername,
+  type UsernameAvailabilityStatus,
+} from '../services/username';
 import type { BlockEdge, PrivacyLevel, ProfilePrivacy, ThemeId, WallpaperId } from '../types';
 import { extractErrorMessage } from '../utils/format';
 import { getEffectiveShowLastSeen, getEffectiveVisibility } from '../utils/presence';
@@ -55,6 +67,13 @@ export function SettingsPage() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [confirmClearBlocks, setConfirmClearBlocks] = useState(false);
 
+  // Username editing state
+  const [editingUsername, setEditingUsername] = useState(false);
+  const [newUsername, setNewUsername] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState<UsernameAvailabilityStatus>('idle');
+  const [usernameFeedback, setUsernameFeedback] = useState('');
+  const [savingUsername, setSavingUsername] = useState(false);
+
   useEffect(() => {
     if (profile) {
       setProfilePrivacy(profile.profilePrivacy);
@@ -82,6 +101,108 @@ export function SettingsPage() {
       (snap) => setBlocks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BlockEdge, 'id'>) })))
     );
   }, [profile?.uid]);
+
+  useEffect(() => {
+    if (!editingUsername || !profile) return;
+    const cleaned = normalizeUsernameInput(newUsername);
+    if (!cleaned) {
+      setUsernameStatus('invalid');
+      setUsernameFeedback('Username is required.');
+      return;
+    }
+    const validation = validateUsername(cleaned, profile.username);
+    if (!validation.valid) {
+      setUsernameStatus('invalid');
+      setUsernameFeedback(validation.error || 'Invalid username format.');
+      return;
+    }
+    if (cleaned === profile.username) {
+      setUsernameStatus('current');
+      setUsernameFeedback('This is your current username.');
+      return;
+    }
+    if (cleaned.toLowerCase() === profile.username.toLowerCase()) {
+      setUsernameStatus('case_only');
+      setUsernameFeedback(`Update capitalization to @${cleaned}.`);
+      return;
+    }
+
+    let cancelled = false;
+    setUsernameStatus('checking');
+    setUsernameFeedback('Checking availability...');
+    const timer = window.setTimeout(() => {
+      void checkUsernameAvailability(cleaned, profile.uid, profile.username).then((res) => {
+        if (cancelled) return;
+        setUsernameStatus(res.status);
+        if (res.status === 'available') {
+          setUsernameFeedback(`@${res.normalized} is available.`);
+        } else if (res.status === 'case_only') {
+          setUsernameFeedback(`Update capitalization to @${res.normalized}.`);
+        } else if (res.status === 'current') {
+          setUsernameFeedback('This is your current username.');
+        } else {
+          setUsernameFeedback(res.error || 'Unable to use this username.');
+        }
+      });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [editingUsername, newUsername, profile]);
+
+  const handleOpenUsernameEdit = () => {
+    if (!profile) return;
+    setNewUsername(profile.username);
+    setUsernameStatus('current');
+    setUsernameFeedback('This is your current username.');
+    setEditingUsername(true);
+  };
+
+  const handleCancelUsernameEdit = () => {
+    setEditingUsername(false);
+    setNewUsername('');
+    setUsernameStatus('idle');
+    setUsernameFeedback('');
+  };
+
+  const handleSaveUsername = async () => {
+    if (!profile) return;
+    const validation = validateUsername(newUsername, profile.username);
+    if (!validation.valid) {
+      setUsernameStatus('invalid');
+      setUsernameFeedback(validation.error || 'Invalid username.');
+      return;
+    }
+    if (validation.normalized === profile.username) {
+      handleCancelUsernameEdit();
+      return;
+    }
+    if (usernameStatus === 'taken') {
+      return;
+    }
+    setSavingUsername(true);
+    try {
+      const updated = await changeUsername({
+        uid: profile.uid,
+        currentUsername: profile.username,
+        newRawUsername: validation.normalized,
+      });
+      setEditingUsername(false);
+      setNewUsername('');
+      setUsernameStatus('idle');
+      setUsernameFeedback('');
+      showToast(`Username updated to @${updated.username}.`, 'success');
+    } catch (err) {
+      const msg = extractErrorMessage(err);
+      setUsernameStatus(msg.toLowerCase().includes('taken') ? 'taken' : 'error');
+      setUsernameFeedback(msg);
+      showToast(msg, 'error');
+    } finally {
+      setSavingUsername(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!profile) return;
@@ -150,7 +271,106 @@ export function SettingsPage() {
         <div className="grid sm:grid-cols-2 gap-4 text-sm">
           <div>
             <p className="text-xs text-zinc-500">Username</p>
-            <p className="text-white font-medium mt-0.5">@{profile?.username}</p>
+            {editingUsername ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSaveUsername();
+                }}
+                className="mt-1.5 space-y-2"
+              >
+                <div className="flex items-center rounded-xl bg-[#080d1e] border border-white/15 focus-within:border-[#8B5CF6] transition-colors px-3">
+                  <span className="text-zinc-500 select-none mr-1">@</span>
+                  <input
+                    type="text"
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value.replace(/\s+/g, '').replace(/^@+/, ''))}
+                    maxLength={24}
+                    autoFocus
+                    disabled={savingUsername}
+                    placeholder="new_username"
+                    aria-label="New username"
+                    className="w-full py-2 bg-transparent text-sm text-white outline-none disabled:opacity-60"
+                  />
+                  {usernameStatus === 'checking' && (
+                    <Loader2 className="w-4 h-4 text-zinc-400 animate-spin shrink-0" />
+                  )}
+                  {(usernameStatus === 'available' || usernameStatus === 'case_only') && (
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                  {(usernameStatus === 'taken' || usernameStatus === 'invalid' || usernameStatus === 'error') && (
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-500">
+                  3–24 characters. Letters, numbers, and underscores only.
+                </p>
+                {usernameFeedback && (
+                  <p
+                    className={`text-xs ${
+                      usernameStatus === 'available' || usernameStatus === 'case_only'
+                        ? 'text-emerald-400'
+                        : usernameStatus === 'taken' || usernameStatus === 'invalid' || usernameStatus === 'error'
+                        ? 'text-rose-400'
+                        : 'text-zinc-400'
+                    }`}
+                  >
+                    {usernameFeedback}
+                  </p>
+                )}
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="submit"
+                    disabled={
+                      savingUsername ||
+                      usernameStatus === 'checking' ||
+                      usernameStatus === 'taken' ||
+                      usernameStatus === 'invalid' ||
+                      usernameStatus === 'current' ||
+                      usernameStatus === 'idle' ||
+                      usernameStatus === 'error'
+                    }
+                    className="px-3 py-1.5 rounded-lg ember-gradient text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-45"
+                  >
+                    {savingUsername ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" />
+                        Save Changes
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelUsernameEdit}
+                    disabled={savingUsername}
+                    className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-300 inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                <p className="text-white font-medium">@{profile?.username}</p>
+                <button
+                  type="button"
+                  onClick={handleOpenUsernameEdit}
+                  disabled={!profile || profile.isSuspended}
+                  className="px-2 py-1 rounded-lg bg-white/8 hover:bg-white/14 text-xs text-zinc-200 inline-flex items-center gap-1 transition-colors disabled:opacity-40"
+                  title="Edit Username"
+                  aria-label="Edit Username"
+                >
+                  <Pencil className="w-3 h-3 text-[#8B5CF6]" />
+                  Edit Username
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <p className="text-xs text-zinc-500">Email</p>

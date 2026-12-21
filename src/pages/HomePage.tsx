@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   collection,
   getDocs,
@@ -17,6 +17,7 @@ import {
 import { db } from '../firebase/config';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
+import { useUserProfilesByIds } from '../hooks/usePresence';
 import type { ChannelRecord, NavSection, UserGift, UserProfile } from '../types';
 import { formatRelativeTime } from '../utils/format';
 import { HERO_BANNER_URL } from '../utils/giftCatalog';
@@ -32,6 +33,16 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const [recentGifts, setRecentGifts] = useState<UserGift[]>([]);
+
+  const giftUserUids = useMemo(() => {
+    const ids: string[] = [];
+    recentGifts.forEach((g) => {
+      if (!g.isAnonymous && g.senderId) ids.push(g.senderId);
+      if (g.recipientId) ids.push(g.recipientId);
+    });
+    return ids;
+  }, [recentGifts]);
+  const giftUsersMap = useUserProfilesByIds(giftUserUids, giftUserUids.length > 0);
 
   useEffect(() => {
     let mounted = true;
@@ -216,7 +227,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white truncate">{g.giftName}</p>
                     <p className="text-xs text-zinc-500 truncate">
-                      {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @{g.recipientUsername} ·{' '}
+                      {g.isAnonymous ? 'Anonymous' : `@${giftUsersMap.get(g.senderId)?.username || g.senderUsername}`} → @{giftUsersMap.get(g.recipientId)?.username || g.recipientUsername} ·{' '}
                       {formatRelativeTime(g.createdAt)}
                     </p>
                   </div>

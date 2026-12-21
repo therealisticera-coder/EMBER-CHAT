@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Bell,
@@ -21,6 +21,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useUserProfilesByIds } from '../hooks/usePresence';
 import {
   clearAllNotifications,
   deleteNotification,
@@ -48,6 +49,29 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+
+  const actorIds = useMemo(
+    () =>
+      notifications
+        .map((n) => n.actorId)
+        .filter((id) => Boolean(id) && id !== 'anonymous' && id !== 'owner'),
+    [notifications]
+  );
+  const actorMap = useUserProfilesByIds(actorIds, Boolean(profile?.uid) && actorIds.length > 0);
+
+  const formatNotifBody = (n: NotificationRecord): string => {
+    const live = n.actorId ? actorMap.get(n.actorId) : undefined;
+    if (
+      !live ||
+      !n.actorUsername ||
+      n.actorUsername.toLowerCase() === 'anonymous' ||
+      n.actorUsername === 'TEAMEMBER' ||
+      live.username === n.actorUsername
+    ) {
+      return n.body;
+    }
+    return n.body.replaceAll(`@${n.actorUsername}`, `@${live.username}`);
+  };
 
   const iconFor = (type: NotificationRecord['type']) => {
     switch (type) {
@@ -272,7 +296,7 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white">{n.title}</p>
-                      <p className="text-xs text-zinc-400 mt-0.5">{n.body}</p>
+                      <p className="text-xs text-zinc-400 mt-0.5">{formatNotifBody(n)}</p>
                       <p className="text-[11px] text-zinc-500 mt-1">{formatRelativeTime(n.createdAt)}</p>
                     </div>
                   </button>

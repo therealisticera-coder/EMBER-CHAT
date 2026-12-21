@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { useEffect, useMemo, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import type { PresenceRecord, UserProfile } from '../types';
 
@@ -65,8 +65,7 @@ export function usePresenceMap(
  * Keeps member discovery locked down while preserving chats, friends, groups, and gifts.
  */
 export function useUserProfilesByIds(uids: string[], enabled = true): Map<string, UserProfile> {
-  const cacheRef = useRef<Map<string, UserProfile>>(new Map());
-  const [version, setVersion] = useState(0);
+  const [profiles, setProfiles] = useState<Map<string, UserProfile>>(() => new Map());
 
   const key = useMemo(() => {
     const unique = Array.from(new Set(uids.filter(Boolean))).slice(0, 60).sort();
@@ -74,43 +73,33 @@ export function useUserProfilesByIds(uids: string[], enabled = true): Map<string
   }, [uids]);
 
   useEffect(() => {
-    if (!enabled || !key) return;
-    let active = true;
-    const missing = key.split(',').filter((id) => id && !cacheRef.current.has(id));
-    if (missing.length === 0) return;
-
-    void Promise.all(
-      missing.map(async (id) => {
-        try {
-          const snap = await getDoc(doc(db, 'users', id));
-          if (snap.exists() && active) {
-            cacheRef.current.set(id, snap.data() as UserProfile);
-            return true;
-          }
-        } catch {
+    if (!enabled || !key) {
+      setProfiles(new Map());
+      return;
+    }
+    const targetIds = key.split(',').filter(Boolean);
+    const unsubs = targetIds.map((id) =>
+      onSnapshot(
+        doc(db, 'users', id),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as UserProfile;
+          setProfiles((prev) => {
+            const next = new Map(prev);
+            next.set(id, data);
+            return next;
+          });
+        },
+        () => {
           // ignore inaccessible or deleted user docs
         }
-        return false;
-      })
-    ).then((results) => {
-      if (active && results.some(Boolean)) {
-        setVersion((v) => v + 1);
-      }
-    });
+      )
+    );
 
     return () => {
-      active = false;
+      unsubs.forEach((u) => u());
     };
   }, [enabled, key]);
 
-  return useMemo(() => {
-    const next = new Map<string, UserProfile>();
-    if (!key) return next;
-    for (const id of key.split(',')) {
-      const p = cacheRef.current.get(id);
-      if (p) next.set(id, p);
-    }
-    void version;
-    return next;
-  }, [key, version]);
+  return profiles;
 }

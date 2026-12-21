@@ -613,7 +613,15 @@ service cloud.firestore {
         isValidUsernameLower(usernameLower) &&
         isValidUsernameDoc(incoming()) &&
         incoming().uid == request.auth.uid &&
+        incoming().username.lower() == usernameLower &&
         incoming().createdAt == request.time;
+      allow update: if isVerified() &&
+        isValidUsernameLower(usernameLower) &&
+        isValidUsernameDoc(incoming()) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().username.lower() == usernameLower;
       allow delete: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
     }
 
@@ -648,7 +656,18 @@ service cloud.firestore {
             'username', 'usernameLower', 'displayName', 'bio', 'photoURL',
             'theme', 'profilePrivacy', 'lastSeenPrivacy', 'showLastSeen', 'messagePrivacy',
             'online', 'lastSeen', 'updatedAt'
-          ])
+          ]) && (
+            (incoming().username == existing().username && incoming().usernameLower == existing().usernameLower) ||
+            (
+              incoming().usernameLower == incoming().username.lower() &&
+              getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.uid == uid &&
+              getAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower)).data.username == incoming().username &&
+              (
+                existing().usernameLower == incoming().usernameLower ||
+                !existsAfter(/databases/$(database)/documents/usernames/$(existing().usernameLower))
+              )
+            )
+          )
         ) ||
         (isVerified() &&
           incoming().uid == existing().uid &&
@@ -1053,10 +1072,17 @@ service cloud.firestore {
             isGroupAdmin(groupId) ||
             isAdmin()
           );
-        allow update: if isVerified() && isValidId(uid) && isValidGroupMember(incoming()) && (isGroupAdmin(groupId) || isAdmin()) &&
-          incoming().uid == existing().uid &&
-          incoming().groupId == existing().groupId &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'username']);
+        allow update: if isVerified() && isValidId(uid) && isValidGroupMember(incoming()) && (
+          ((isGroupAdmin(groupId) || isAdmin()) &&
+            incoming().uid == existing().uid &&
+            incoming().groupId == existing().groupId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'username'])) ||
+          (isOwner(uid) && isGroupMember(groupId) &&
+            incoming().uid == existing().uid &&
+            incoming().groupId == existing().groupId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username']))
+        );
         allow delete: if isSignedIn() && (isOwner(uid) || isGroupAdmin(groupId) || isAdmin());
       }
 

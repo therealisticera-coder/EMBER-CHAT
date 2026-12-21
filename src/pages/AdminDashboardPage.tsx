@@ -293,9 +293,19 @@ export function AdminDashboardPage() {
       },
       () => {}
     );
+    const unsubUsers = onSnapshot(
+      query(collection(db, 'users'), limit(300)),
+      (snap) => {
+        setUsers(snap.docs.map((d) => d.data() as UserProfile));
+      },
+      (err) => {
+        console.warn('Admin users stream warning:', err);
+      }
+    );
     return () => {
       unsubWallets();
       unsubPresence();
+      unsubUsers();
     };
   }, [isAdmin]);
 
@@ -421,10 +431,14 @@ export function AdminDashboardPage() {
     const q = search.trim().toLowerCase().replace(/^@/, '');
     const list = giftHistory.filter((g) => {
       if (!q) return true;
+      const liveSender = (!g.isAnonymous && userMap.get(g.senderId)?.usernameLower) || '';
+      const liveRecipient = userMap.get(g.recipientId)?.usernameLower || '';
       return (
         g.giftName.toLowerCase().includes(q) ||
         g.senderUsername.toLowerCase().includes(q) ||
-        g.recipientUsername.toLowerCase().includes(q)
+        g.recipientUsername.toLowerCase().includes(q) ||
+        liveSender.includes(q) ||
+        liveRecipient.includes(q)
       );
     });
     return [...list].sort((a, b) => {
@@ -433,7 +447,7 @@ export function AdminDashboardPage() {
       if (ghSort === 'price_asc') return a.price - b.price;
       return tsToMs(b.createdAt) - tsToMs(a.createdAt);
     });
-  }, [giftHistory, search, ghSort]);
+  }, [giftHistory, search, ghSort, userMap]);
 
   const filteredTxs = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/^@/, '');
@@ -2209,7 +2223,7 @@ export function AdminDashboardPage() {
                           </button>
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-white">
-                              @{rep.reporterUsername} reported @{rep.targetUsername}
+                              @{userMap.get(rep.reporterId)?.username || rep.reporterUsername} reported @{userMap.get(rep.targetUid)?.username || rep.targetUsername}
                             </p>
                             <p className="text-xs text-purple-300">{rep.reason}</p>
                             <p className="text-xs text-zinc-400 mt-1">{rep.details}</p>
@@ -2525,7 +2539,7 @@ export function AdminDashboardPage() {
                                 )}
                               </p>
                               <p className="text-xs text-zinc-500 truncate">
-                                {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @{g.recipientUsername} ·{' '}
+                                {g.isAnonymous ? 'Anonymous' : `@${userMap.get(g.senderId)?.username || g.senderUsername}`} → @{userMap.get(g.recipientId)?.username || g.recipientUsername} ·{' '}
                                 {formatRelativeTime(g.createdAt)}
                               </p>
                             </div>
@@ -2963,7 +2977,7 @@ export function AdminDashboardPage() {
                               </div>
                               <p className="text-xs text-zinc-400 mt-0.5">{n.body}</p>
                               <p className="text-[11px] text-zinc-500 mt-1">
-                                @{n.actorUsername} · {formatRelativeTime(n.createdAt)}
+                                @{userMap.get(n.actorId)?.username || n.actorUsername} · {formatRelativeTime(n.createdAt)}
                               </p>
                             </div>
                           </div>
