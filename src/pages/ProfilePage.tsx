@@ -18,7 +18,10 @@ import {
   BadgeCheck,
   Camera,
   Check,
+  CheckSquare,
   Edit3,
+  Eye,
+  EyeOff,
   Flag,
   Flame,
   Gift,
@@ -26,6 +29,7 @@ import {
   MessageCircle,
   Phone,
   Save,
+  Square,
   Trash2,
   UserCheck,
   UserPlus,
@@ -34,12 +38,17 @@ import {
 } from 'lucide-react';
 import { auth, db } from '../firebase/config';
 import { Avatar, UserBadges } from '../components/Avatar';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
 import { useToast } from '../contexts/ToastContext';
 import { useNow, usePresenceMap } from '../hooks/usePresence';
 import { ensureDirectChat } from '../services/chat';
+import {
+  batchSetGiftProfileVisibility,
+  setGiftProfileVisibility,
+} from '../services/history';
 import { uploadProfileImage } from '../services/profile';
 import {
   acceptFollowRequest,
@@ -96,6 +105,17 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
 
   const [gifts, setGifts] = useState<UserGift[]>([]);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
+  const [giftSelectMode, setGiftSelectMode] = useState(false);
+  const [selectedGiftIds, setSelectedGiftIds] = useState<Set<string>>(new Set());
+  const [showHiddenGifts, setShowHiddenGifts] = useState(false);
+  const [giftActionBusy, setGiftActionBusy] = useState(false);
+  const [giftConfirm, setGiftConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
@@ -200,38 +220,45 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
     setRemoveCurrentAvatar(false);
     setUploadProgress(null);
     setAvatarError('');
+    setGiftSelectMode(false);
+    setSelectedGiftIds(new Set());
+    setShowHiddenGifts(false);
+
+    const unsubGifts = onSnapshot(
+      query(
+        collection(db, 'userGifts'),
+        where('recipientId', '==', target.uid),
+        orderBy('createdAt', 'desc'),
+        limit(60)
+      ),
+      (snap) => {
+        setGifts(snap.docs.map((d) => d.data() as UserGift));
+      },
+      (err) => {
+        console.warn('Profile gifts stream warning:', err);
+      }
+    );
 
     let active = true;
-    const load = async () => {
-      try {
-        const [gSnap, cSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'userGifts'),
-              where('recipientId', '==', target.uid),
-              orderBy('createdAt', 'desc'),
-              limit(24)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, 'channels'),
-              where('creatorId', '==', target.uid),
-              where('isPrivate', '==', false),
-              limit(12)
-            )
-          ),
-        ]);
+    getDocs(
+      query(
+        collection(db, 'channels'),
+        where('creatorId', '==', target.uid),
+        where('isPrivate', '==', false),
+        limit(12)
+      )
+    )
+      .then((cSnap) => {
         if (!active) return;
-        setGifts(gSnap.docs.map((d) => d.data() as UserGift));
         setChannels(cSnap.docs.map((d) => d.data() as ChannelRecord));
-      } catch (err) {
-        console.warn('Profile extras load warning:', err);
-      }
-    };
-    void load();
+      })
+      .catch((err) => {
+        console.warn('Profile channels load warning:', err);
+      });
+
     return () => {
       active = false;
+      unsubGifts();
     };
   }, [target?.uid]);
 
@@ -793,39 +820,332 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       )}
 
       {/* Received Gifts Showcase */}
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-white">Received Gifts Showcase</h2>
-        {gifts.length === 0 ? (
-          <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center space-y-2">
-            <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
-            <p className="text-sm text-zinc-300">No gifts showcased yet</p>
-            <p className="text-xs text-zinc-500">Collectible gifts sent via Stars &amp; Gifts appear here.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {gifts.map((g) => (
-              <div
-                key={g.id}
-                className="group bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden flex flex-col"
-              >
-                <GiftVisual
-                  imageKey={g.imageKey}
-                  imageUrl={g.imageUrl}
-                  name={g.giftName}
-                  className="aspect-square w-full"
-                />
-                <div className="p-3 space-y-1">
-                  <p className="text-sm font-semibold text-white truncate">{g.giftName}</p>
-                  <p className="text-xs text-zinc-500 truncate">
-                    From {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`}
-                  </p>
-                  {g.message && <p className="text-xs text-zinc-300 line-clamp-2 italic">"{g.message}"</p>}
+      {(() => {
+        const displayedGifts = gifts.filter((g) => g.hiddenFromProfile !== true);
+        const hiddenGifts = gifts.filter((g) => g.hiddenFromProfile === true);
+        const allDisplayedSelected =
+          displayedGifts.length > 0 && displayedGifts.every((g) => selectedGiftIds.has(g.id));
+
+        const toggleSelectGift = (giftId: string) => {
+          setSelectedGiftIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(giftId)) next.delete(giftId);
+            else next.add(giftId);
+            return next;
+          });
+        };
+
+        return (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-lg font-semibold text-white">
+                  Received Gifts Showcase
+                  {displayedGifts.length > 0 && (
+                    <span className="ml-2 text-xs font-normal text-zinc-400">
+                      ({displayedGifts.length})
+                    </span>
+                  )}
+                </h2>
+                {isMe && hiddenGifts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowHiddenGifts((v) => !v)}
+                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1"
+                  >
+                    <Eye className="w-3 h-3 text-[#8B5CF6]" />
+                    {showHiddenGifts ? 'Hide' : 'Show'} Hidden ({hiddenGifts.length})
+                  </button>
+                )}
+              </div>
+
+              {isMe && displayedGifts.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {giftSelectMode ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (allDisplayedSelected) {
+                            setSelectedGiftIds(new Set());
+                          } else {
+                            setSelectedGiftIds(new Set(displayedGifts.map((g) => g.id)));
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                      >
+                        {allDisplayedSelected ? (
+                          <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                        {allDisplayedSelected ? 'Deselect All' : 'Select All'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedGiftIds.size === 0 || giftActionBusy}
+                        onClick={() => {
+                          const ids = Array.from(selectedGiftIds);
+                          setGiftConfirm({
+                            title: `Remove ${ids.length} gift${ids.length === 1 ? '' : 's'} from profile?`,
+                            description:
+                              'These gifts will be hidden from your profile showcase only. Your gift history, sender records, and Star transactions remain intact and you can restore them anytime.',
+                            confirmLabel: 'Remove from Profile',
+                            onConfirm: async () => {
+                              setGiftConfirm(null);
+                              setGiftActionBusy(true);
+                              try {
+                                await batchSetGiftProfileVisibility(ids, true);
+                                setSelectedGiftIds(new Set());
+                                setGiftSelectMode(false);
+                                showToast(
+                                  `Removed ${ids.length} gift${ids.length === 1 ? '' : 's'} from your profile.`,
+                                  'success'
+                                );
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setGiftActionBusy(false);
+                              }
+                            },
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-200 inline-flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                        Remove Selected ({selectedGiftIds.size})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGiftSelectMode(false);
+                          setSelectedGiftIds(new Set());
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGiftSelectMode(true);
+                          setSelectedGiftIds(new Set());
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        Select
+                      </button>
+                      <button
+                        type="button"
+                        disabled={giftActionBusy}
+                        onClick={() => {
+                          const ids = displayedGifts.map((g) => g.id);
+                          setGiftConfirm({
+                            title: `Clear all ${ids.length} gifts from profile?`,
+                            description:
+                              'Removes all displayed gifts from your profile showcase only. This does NOT delete your gift transaction history, sender records, or Star balances. You can restore hidden gifts anytime.',
+                            confirmLabel: 'Clear Gifts',
+                            onConfirm: async () => {
+                              setGiftConfirm(null);
+                              setGiftActionBusy(true);
+                              try {
+                                await batchSetGiftProfileVisibility(ids, true);
+                                setSelectedGiftIds(new Set());
+                                showToast('All gifts removed from profile showcase.', 'success');
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setGiftActionBusy(false);
+                              }
+                            },
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear Gifts
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {displayedGifts.length === 0 ? (
+              <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center space-y-2">
+                <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
+                <p className="text-sm text-zinc-300">
+                  {hiddenGifts.length > 0 && isMe
+                    ? 'All received gifts are currently hidden from your profile'
+                    : 'No gifts showcased yet'}
+                </p>
+                <p className="text-xs text-zinc-500">
+                  {hiddenGifts.length > 0 && isMe
+                    ? 'Click "Show Hidden" above or manage your gift history in Stars & Gifts.'
+                    : 'Collectible gifts sent via Stars & Gifts appear here.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                {displayedGifts.map((g) => {
+                  const selected = selectedGiftIds.has(g.id);
+                  return (
+                    <div
+                      key={g.id}
+                      onClick={giftSelectMode && isMe ? () => toggleSelectGift(g.id) : undefined}
+                      className={`group relative bg-[#0d132b] border rounded-2xl overflow-hidden flex flex-col transition-colors ${
+                        giftSelectMode && isMe ? 'cursor-pointer' : ''
+                      } ${
+                        selected
+                          ? 'border-[#8B5CF6] ring-1 ring-[#8B5CF6]/50'
+                          : 'border-white/8'
+                      }`}
+                    >
+                      {isMe && giftSelectMode && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectGift(g.id);
+                          }}
+                          className="absolute top-2.5 left-2.5 z-10 w-6 h-6 rounded-md bg-black/75 border border-white/20 flex items-center justify-center text-white"
+                          aria-label={selected ? `Deselect ${g.giftName}` : `Select ${g.giftName}`}
+                        >
+                          {selected ? (
+                            <Check className="w-3.5 h-3.5 text-[#8B5CF6]" />
+                          ) : null}
+                        </button>
+                      )}
+                      <GiftVisual
+                        imageKey={g.imageKey}
+                        imageUrl={g.imageUrl}
+                        name={g.giftName}
+                        className="aspect-square w-full"
+                      />
+                      <div className="p-3 space-y-1 flex-1 flex flex-col">
+                        <p className="text-sm font-semibold text-white truncate">{g.giftName}</p>
+                        <p className="text-xs text-zinc-500 truncate">
+                          From {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`}
+                        </p>
+                        {g.message && <p className="text-xs text-zinc-300 line-clamp-2 italic">"{g.message}"</p>}
+                        {isMe && !giftSelectMode && (
+                          <button
+                            type="button"
+                            disabled={giftActionBusy}
+                            onClick={() =>
+                              setGiftConfirm({
+                                title: `Remove "${g.giftName}" from profile?`,
+                                description:
+                                  'This removes the gift from your profile showcase only. Your gift history, sender records, and Star transactions are NOT deleted.',
+                                confirmLabel: 'Remove from Profile',
+                                onConfirm: async () => {
+                                  setGiftConfirm(null);
+                                  setGiftActionBusy(true);
+                                  try {
+                                    await setGiftProfileVisibility(g.id, true);
+                                    showToast(`Removed "${g.giftName}" from profile.`, 'success');
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  } finally {
+                                    setGiftActionBusy(false);
+                                  }
+                                },
+                              })
+                            }
+                            className="mt-auto pt-2 text-[11px] font-medium text-zinc-400 hover:text-rose-300 inline-flex items-center gap-1 self-start disabled:opacity-40"
+                          >
+                            <EyeOff className="w-3 h-3" />
+                            Remove from Profile
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Hidden Gifts Restore Drawer (Own Profile Only) */}
+            {isMe && showHiddenGifts && hiddenGifts.length > 0 && (
+              <div className="bg-[#080d1e] border border-white/10 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Hidden from Profile ({hiddenGifts.length})
+                    </h3>
+                    <p className="text-xs text-zinc-500">
+                      These gifts are still saved in your history and can be restored to your showcase anytime.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={giftActionBusy}
+                    onClick={async () => {
+                      setGiftActionBusy(true);
+                      try {
+                        await batchSetGiftProfileVisibility(
+                          hiddenGifts.map((g) => g.id),
+                          false
+                        );
+                        setShowHiddenGifts(false);
+                        showToast('All hidden gifts restored to your profile.', 'success');
+                      } catch (err) {
+                        showToast(extractErrorMessage(err), 'error');
+                      } finally {
+                        setGiftActionBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#8B5CF6]/20 hover:bg-[#8B5CF6]/30 text-xs font-medium text-purple-200 inline-flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Restore All
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {hiddenGifts.map((g) => (
+                    <div
+                      key={g.id}
+                      className="bg-[#0d132b] border border-white/8 rounded-xl p-2.5 flex items-center gap-2.5"
+                    >
+                      <GiftVisual
+                        imageKey={g.imageKey}
+                        imageUrl={g.imageUrl}
+                        name={g.giftName}
+                        className="w-10 h-10 rounded-lg shrink-0 opacity-70"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-zinc-200 truncate">{g.giftName}</p>
+                        <button
+                          type="button"
+                          disabled={giftActionBusy}
+                          onClick={async () => {
+                            setGiftActionBusy(true);
+                            try {
+                              await setGiftProfileVisibility(g.id, false);
+                              showToast(`Restored "${g.giftName}" to profile.`, 'success');
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setGiftActionBusy(false);
+                            }
+                          }}
+                          className="text-[11px] text-[#8B5CF6] hover:underline disabled:opacity-40"
+                        >
+                          Restore
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+            )}
+          </section>
+        );
+      })()}
 
       {/* User Public Channels */}
       <section className="space-y-3">
@@ -920,6 +1240,18 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
           </form>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(giftConfirm)}
+        title={giftConfirm?.title || ''}
+        description={giftConfirm?.description || ''}
+        confirmLabel={giftConfirm?.confirmLabel || 'Confirm'}
+        danger={giftConfirm?.danger ?? true}
+        loading={giftActionBusy}
+        onCancel={() => setGiftConfirm(null)}
+        onConfirm={() => {
+          if (giftConfirm) void giftConfirm.onConfirm();
+        }}
+      />
     </div>
   );
 }

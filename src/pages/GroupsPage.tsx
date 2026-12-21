@@ -46,6 +46,7 @@ import {
   voteGroupPoll,
 } from '../services/groupsChannels';
 import { uploadChatAttachment } from '../services/chat';
+import { clearGroupMessages } from '../services/history';
 import type { Friendship, GroupMember, GroupMessage, GroupRecord } from '../types';
 import { ATTACHMENT_ACCEPT } from '../utils/attachments';
 import { extractErrorMessage, formatTime, safeUrl } from '../utils/format';
@@ -68,6 +69,7 @@ export function GroupsPage() {
   const [newDesc, setNewDesc] = useState('');
   const [selectedNewMembers, setSelectedNewMembers] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmClearMsgs, setConfirmClearMsgs] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -280,6 +282,17 @@ export function GroupsPage() {
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
+                {isGroupAdmin && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearMsgs(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-xs text-rose-300 inline-flex items-center gap-1"
+                    title="Clear group message history"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Clear</span>
+                  </button>
+                )}
                 {activeGroup.creatorId === uid && (
                   <button
                     type="button"
@@ -573,6 +586,24 @@ export function GroupsPage() {
       )}
 
       <ConfirmDialog
+        open={confirmClearMsgs}
+        title="Clear all group messages?"
+        description="Permanently deletes all messages and uploaded attachments in this group for all members. The group itself and its member list remain intact."
+        confirmLabel="Clear Messages"
+        onCancel={() => setConfirmClearMsgs(false)}
+        onConfirm={async () => {
+          setConfirmClearMsgs(false);
+          if (!activeGroup) return;
+          try {
+            const count = await clearGroupMessages(activeGroup.id);
+            showToast(`Cleared ${count} message${count === 1 ? '' : 's'}.`, 'success');
+          } catch (err) {
+            showToast(extractErrorMessage(err), 'error');
+          }
+        }}
+      />
+
+      <ConfirmDialog
         open={confirmDelete}
         title="Delete group?"
         description="This permanently removes the group for all members."
@@ -581,9 +612,13 @@ export function GroupsPage() {
         onConfirm={async () => {
           setConfirmDelete(false);
           if (activeGroup) {
-            await deleteGroup(activeGroup.id);
-            setSelectedId(null);
-            showToast('Group deleted.', 'success');
+            try {
+              await deleteGroup(activeGroup.id);
+              setSelectedId(null);
+              showToast('Group deleted.', 'success');
+            } catch (err) {
+              showToast(extractErrorMessage(err), 'error');
+            }
           }
         }}
       />

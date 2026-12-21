@@ -9,11 +9,14 @@ import {
   query,
   serverTimestamp,
   updateDoc,
-  writeBatch,
+  where,
 } from 'firebase/firestore';
 import {
   BadgeCheck,
+  Bell,
   Check,
+  CheckCheck,
+  CheckSquare,
   Edit3,
   ExternalLink,
   Eye,
@@ -25,6 +28,7 @@ import {
   Shield,
   ShieldCheck,
   ShieldOff,
+  Square,
   Star,
   Trash2,
   Upload,
@@ -47,13 +51,21 @@ import {
   updateGiftCatalogItem,
   uploadGiftImage,
 } from '../services/gifts';
-import { createNotification } from '../services/notifications';
+import { batchDeleteDocs } from '../services/history';
+import {
+  clearAllNotifications,
+  createNotification,
+  deleteNotification,
+  deleteNotificationsBatch,
+  markAllNotificationsRead,
+} from '../services/notifications';
 import type {
   ChannelRecord,
   GiftCatalogItem,
   GiftCategory,
   GiftRarity,
   GroupRecord,
+  NotificationRecord,
   PresenceRecord,
   ReportRecord,
   StarPurchaseRequest,
@@ -88,7 +100,8 @@ type AdminTab =
   | 'groups'
   | 'channels'
   | 'gift_history'
-  | 'transactions';
+  | 'transactions'
+  | 'activity';
 
 const IMAGE_KEY_OPTIONS = [
   'gift_box',
@@ -128,6 +141,9 @@ export function AdminDashboardPage() {
   const [giftHistory, setGiftHistory] = useState<UserGift[]>([]);
   const [txs, setTxs] = useState<StarTransaction[]>([]);
   const [walletsMap, setWalletsMap] = useState<Record<string, Wallet>>({});
+  const [adminNotifs, setAdminNotifs] = useState<NotificationRecord[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // Stars Management UI state
   const [starsSearch, setStarsSearch] = useState('');
@@ -282,6 +298,51 @@ export function AdminDashboardPage() {
       unsubPresence();
     };
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin || !profile?.uid) {
+      setAdminNotifs([]);
+      return;
+    }
+    const unsubNotifs = onSnapshot(
+      query(
+        collection(db, 'notifications'),
+        where('recipientId', '==', profile.uid),
+        limit(100)
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as NotificationRecord)
+          .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt));
+        setAdminNotifs(list);
+      },
+      (err) => {
+        console.warn('Admin notifications stream warning:', err);
+      }
+    );
+    return () => unsubNotifs();
+  }, [isAdmin, profile?.uid]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [tab, starReqFilter]);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = (ids: string[]) => {
+    setSelectedIds((prev) => {
+      const allPicked = ids.length > 0 && ids.every((id) => prev.has(id));
+      if (allPicked) return new Set();
+      return new Set(ids);
+    });
+  };
 
   useEffect(() => {
     setGhPage(1);
@@ -712,6 +773,7 @@ export function AdminDashboardPage() {
     { id: 'channels', label: `Channels (${channels.length})` },
     { id: 'gift_history', label: `Gift History (${giftHistory.length})` },
     { id: 'transactions', label: `Transactions (${txs.length})` },
+    { id: 'activity', label: `Activity (${adminNotifs.length})` },
   ];
 
   const ghTotalPages = Math.max(1, Math.ceil(filteredGiftHistory.length / PAGE_SIZE));
@@ -809,7 +871,14 @@ export function AdminDashboardPage() {
           )}
 
           {/* STAR PURCHASE REQUESTS */}
-          {tab === 'star_requests' && (
+          {tab === 'star_requests' && (() => {
+            const resolvedFiltered = filteredStarReqs.filter((r) => r.status !== 'pending');
+            const resolvedIds = resolvedFiltered.map((r) => r.id);
+            const selectedResolved = resolvedIds.filter((id) => selectedIds.has(id));
+            const allResolvedPicked =
+              resolvedIds.length > 0 && resolvedIds.every((id) => selectedIds.has(id));
+
+            return (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-sm">
@@ -837,6 +906,47 @@ export function AdminDashboardPage() {
                       </button>
                     ))}
                   </div>
+                  {resolvedIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectAll(resolvedIds)}
+                      className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      {allResolvedPicked ? <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" /> : <Square className="w-3.5 h-3.5" />}
+                      {allResolvedPicked ? 'Deselect' : `Select Resolved (${resolvedIds.length})`}
+                    </button>
+                  )}
+                  {selectedResolved.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Permanently delete ${selectedResolved.length} selected Star request${selectedResolved.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Permanently deletes the selected approved/rejected request records. Pending requests, user wallets, and credited Star balances remain untouched.',
+                          confirmLabel: `Delete (${selectedResolved.length})`,
+                          onConfirm: async () => {
+                            setBulkBusy(true);
+                            try {
+                              await batchDeleteDocs('starPurchaseRequests', selectedResolved);
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
+                              showToast(`Deleted ${selectedResolved.length} Star request record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Selected ({selectedResolved.length})
+                    </button>
+                  )}
                   {starReqs.some((r) => r.status !== 'pending') && (
                     <button
                       type="button"
@@ -845,20 +955,23 @@ export function AdminDashboardPage() {
                         setConfirmState({
                           title: `Clear ${resolved.length} resolved Star request${resolved.length === 1 ? '' : 's'}?`,
                           description:
-                            'Removes approved and rejected Star request history records. Pending requests, user wallets, and credited balances remain untouched.',
+                            'Permanently removes approved and rejected Star request history records. Pending requests, user wallets, and credited balances remain untouched.',
                           confirmLabel: 'Clear History',
                           onConfirm: async () => {
-                            setConfirmState(null);
+                            setBulkBusy(true);
                             try {
-                              const batch = writeBatch(db);
-                              resolved.slice(0, 400).forEach((r) =>
-                                batch.delete(doc(db, 'starPurchaseRequests', r.id))
+                              await batchDeleteDocs(
+                                'starPurchaseRequests',
+                                resolved.map((r) => r.id)
                               );
-                              await batch.commit();
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
                               showToast(`Cleared ${resolved.length} historical Star request record(s).`, 'success');
                               void loadAll();
                             } catch (err) {
                               showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
                             }
                           },
                         });
@@ -883,16 +996,33 @@ export function AdminDashboardPage() {
                     const proof = safeUrl(req.proofUrl);
                     const isPdf = proof.toLowerCase().includes('.pdf') || req.proofFileName?.toLowerCase().endsWith('.pdf');
                     const isPending = req.status === 'pending';
+                    const isPicked = selectedIds.has(req.id);
                     const creditVal = creditInputs[req.id] ?? String(req.requestedAmount);
                     const noteVal = reviewNotes[req.id] ?? '';
 
                     return (
                       <div
                         key={req.id}
-                        className="bg-[#0d132b] border border-white/8 rounded-2xl p-5 space-y-4"
+                        className={`bg-[#0d132b] border rounded-2xl p-5 space-y-4 ${
+                          isPicked ? 'border-[#8B5CF6]/70' : 'border-white/8'
+                        }`}
                       >
                         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
                           <div className="flex items-start gap-3 min-w-0">
+                            {!isPending && (
+                              <button
+                                type="button"
+                                onClick={() => toggleSelected(req.id)}
+                                className="mt-1 text-zinc-400 hover:text-white shrink-0"
+                                aria-label={isPicked ? 'Deselect request' : 'Select request'}
+                              >
+                                {isPicked ? (
+                                  <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
                             <Avatar
                               src={reqUser?.photoURL || req.photoURL}
                               name={reqUser?.displayName || req.displayName}
@@ -1111,7 +1241,8 @@ export function AdminDashboardPage() {
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
 
           {/* STARS MANAGEMENT */}
           {tab === 'stars_manage' && (() => {
@@ -1794,30 +1925,74 @@ export function AdminDashboardPage() {
             const list = tab === 'premium' ? premReqs : verReqs;
             const colName = tab === 'premium' ? 'premiumRequests' : 'verificationRequests';
             const resolved = list.filter((r) => r.status !== 'pending');
+            const resolvedIds = resolved.map((r) => r.uid);
+            const selectedResolved = resolvedIds.filter((id) => selectedIds.has(id));
+            const allResolvedPicked =
+              resolvedIds.length > 0 && resolvedIds.every((id) => selectedIds.has(id));
+
             return (
               <div className="space-y-3">
                 {resolved.length > 0 && (
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-end gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectAll(resolvedIds)}
+                      className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      {allResolvedPicked ? <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" /> : <Square className="w-3.5 h-3.5" />}
+                      {allResolvedPicked ? 'Deselect' : `Select Resolved (${resolvedIds.length})`}
+                    </button>
+                    {selectedResolved.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: `Permanently delete ${selectedResolved.length} selected ${tab} record${selectedResolved.length === 1 ? '' : 's'}?`,
+                            description:
+                              'Permanently deletes the selected approved/rejected request records. Active pending requests and user Premium/Verified badges are preserved.',
+                            confirmLabel: `Delete (${selectedResolved.length})`,
+                            onConfirm: async () => {
+                              setBulkBusy(true);
+                              try {
+                                await batchDeleteDocs(colName, selectedResolved);
+                                setSelectedIds(new Set());
+                                setConfirmState(null);
+                                showToast(`Deleted ${selectedResolved.length} ${tab} request record(s).`, 'success');
+                                void loadAll();
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setBulkBusy(false);
+                              }
+                            },
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Selected ({selectedResolved.length})
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
                         setConfirmState({
                           title: `Clear ${resolved.length} resolved ${tab} request${resolved.length === 1 ? '' : 's'}?`,
                           description:
-                            'Deletes only approved and rejected request records. Active pending requests and user Premium/Verified badges are preserved.',
+                            'Permanently deletes only approved and rejected request records. Active pending requests and user Premium/Verified badges are preserved.',
                           confirmLabel: 'Clear History',
                           onConfirm: async () => {
-                            setConfirmState(null);
+                            setBulkBusy(true);
                             try {
-                              const batch = writeBatch(db);
-                              resolved.slice(0, 400).forEach((r) =>
-                                batch.delete(doc(db, colName, r.uid))
-                              );
-                              await batch.commit();
+                              await batchDeleteDocs(colName, resolvedIds);
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
                               showToast(`Cleared ${resolved.length} ${tab} request history record(s).`, 'success');
                               void loadAll();
                             } catch (err) {
                               showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
                             }
                           },
                         })
@@ -1834,49 +2009,266 @@ export function AdminDashboardPage() {
                     No {tab} requests yet.
                   </p>
                 ) : (
-                  list.map((r) => (
-                    <div
-                      key={r.uid}
-                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-white">
-                          {r.displayName} <span className="text-zinc-500 font-normal">@{r.username}</span>
-                        </p>
-                        <p className="text-xs text-zinc-400 mt-0.5">{r.note || 'No note provided.'}</p>
-                        <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {r.status}</p>
+                  list.map((r) => {
+                    const isPicked = selectedIds.has(r.uid);
+                    return (
+                      <div
+                        key={r.uid}
+                        className={`bg-[#0d132b] border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                          isPicked ? 'border-[#8B5CF6]/70' : 'border-white/8'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          {r.status !== 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSelected(r.uid)}
+                              className="mt-0.5 text-zinc-400 hover:text-white shrink-0"
+                              aria-label={isPicked ? 'Deselect request' : 'Select request'}
+                            >
+                              {isPicked ? (
+                                <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
+                              ) : (
+                                <Square className="w-4 h-4" />
+                              )}
+                            </button>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white">
+                              {r.displayName} <span className="text-zinc-500 font-normal">@{r.username}</span>
+                            </p>
+                            <p className="text-xs text-zinc-400 mt-0.5">{r.note || 'No note provided.'}</p>
+                            <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {r.status}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          {r.status === 'pending' ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void reviewStatusRequest(tab, r, 'approved')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void reviewStatusRequest(tab, r, 'rejected')}
+                                className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                              >
+                                <X className="w-3.5 h-3.5" /> Reject
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: `Permanently delete ${tab} request record?`,
+                                  description: `Removes this ${r.status} record for @${r.username}. The user's active ${tab === 'premium' ? 'Premium' : 'Verified'} status is preserved.`,
+                                  confirmLabel: 'Delete',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    try {
+                                      await deleteDoc(doc(db, colName, r.uid));
+                                      showToast(`${tab} history record deleted.`, 'success');
+                                      void loadAll();
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    }
+                                  },
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                        {r.status === 'pending' ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => void reviewStatusRequest(tab, r, 'approved')}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
-                            >
-                              <Check className="w-3.5 h-3.5" /> Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void reviewStatusRequest(tab, r, 'rejected')}
-                              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-1"
-                            >
-                              <X className="w-3.5 h-3.5" /> Reject
-                            </button>
-                          </>
-                        ) : (
+                    );
+                  })
+                )}
+              </div>
+            );
+          })()}
+
+          {/* REPORTS */}
+          {tab === 'reports' && (() => {
+            const resolvedReports = reports.filter((rep) => rep.status !== 'open');
+            const allReportIds = reports.map((rep) => rep.id);
+            const selectedReportIds = allReportIds.filter((id) => selectedIds.has(id));
+            const allReportsPicked =
+              allReportIds.length > 0 && allReportIds.every((id) => selectedIds.has(id));
+
+            return (
+              <div className="space-y-3">
+                {reports.length > 0 && (
+                  <div className="flex items-center justify-end gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectAll(allReportIds)}
+                      className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      {allReportsPicked ? <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" /> : <Square className="w-3.5 h-3.5" />}
+                      {allReportsPicked ? 'Deselect' : `Select All (${allReportIds.length})`}
+                    </button>
+                    {selectedReportIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: `Permanently delete ${selectedReportIds.length} selected report${selectedReportIds.length === 1 ? '' : 's'}?`,
+                            description:
+                              'This permanently removes the selected abuse reports from Firestore.',
+                            confirmLabel: `Delete (${selectedReportIds.length})`,
+                            onConfirm: async () => {
+                              setBulkBusy(true);
+                              try {
+                                await batchDeleteDocs('reports', selectedReportIds);
+                                setSelectedIds(new Set());
+                                setConfirmState(null);
+                                showToast(`Deleted ${selectedReportIds.length} report(s).`, 'success');
+                                void loadAll();
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setBulkBusy(false);
+                              }
+                            },
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Selected ({selectedReportIds.length})
+                      </button>
+                    )}
+                    {resolvedReports.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: `Clear ${resolvedReports.length} resolved report${resolvedReports.length === 1 ? '' : 's'}?`,
+                            description:
+                              'Permanently deletes resolved and dismissed reports from history. Open reports remain visible for review.',
+                            confirmLabel: 'Clear History',
+                            onConfirm: async () => {
+                              setBulkBusy(true);
+                              try {
+                                await batchDeleteDocs(
+                                  'reports',
+                                  resolvedReports.map((rep) => rep.id)
+                                );
+                                setSelectedIds(new Set());
+                                setConfirmState(null);
+                                showToast(`Cleared ${resolvedReports.length} report history record(s).`, 'success');
+                                void loadAll();
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setBulkBusy(false);
+                              }
+                            },
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear History
+                      </button>
+                    )}
+                  </div>
+                )}
+                {reports.length === 0 ? (
+                  <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
+                    No abuse reports submitted.
+                  </p>
+                ) : (
+                  reports.map((rep) => {
+                    const isPicked = selectedIds.has(rep.id);
+                    return (
+                      <div
+                        key={rep.id}
+                        className={`bg-[#0d132b] border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                          isPicked ? 'border-[#8B5CF6]/70' : 'border-white/8'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => toggleSelected(rep.id)}
+                            className="mt-0.5 text-zinc-400 hover:text-white shrink-0"
+                            aria-label={isPicked ? 'Deselect report' : 'Select report'}
+                          >
+                            {isPicked ? (
+                              <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                          </button>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white">
+                              @{rep.reporterUsername} reported @{rep.targetUsername}
+                            </p>
+                            <p className="text-xs text-purple-300">{rep.reason}</p>
+                            <p className="text-xs text-zinc-400 mt-1">{rep.details}</p>
+                            <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {rep.status}</p>
+                          </div>
+                        </div>
+                        <div className="flex gap-2 shrink-0 flex-wrap">
+                          {rep.status === 'open' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await updateDoc(doc(db, 'reports', rep.id), {
+                                      status: 'resolved',
+                                      updatedAt: serverTimestamp(),
+                                    });
+                                    showToast('Report marked as resolved.', 'success');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                              >
+                                Resolve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await updateDoc(doc(db, 'reports', rep.id), {
+                                      status: 'dismissed',
+                                      updatedAt: serverTimestamp(),
+                                    });
+                                    showToast('Report dismissed.', 'info');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-medium"
+                              >
+                                Dismiss
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
                               setConfirmState({
-                                title: `Delete ${tab} request record?`,
-                                description: `Removes this ${r.status} record for @${r.username}. The user's active ${tab === 'premium' ? 'Premium' : 'Verified'} status is preserved.`,
+                                title: 'Permanently delete report record?',
+                                description: `Permanently delete this report filed by @${rep.reporterUsername} against @${rep.targetUsername}.`,
                                 confirmLabel: 'Delete',
                                 onConfirm: async () => {
                                   setConfirmState(null);
                                   try {
-                                    await deleteDoc(doc(db, colName, r.uid));
-                                    showToast(`${tab} history record deleted.`, 'success');
+                                    await deleteDoc(doc(db, 'reports', rep.id));
+                                    showToast('Report deleted.', 'success');
                                     void loadAll();
                                   } catch (err) {
                                     showToast(extractErrorMessage(err), 'error');
@@ -1888,128 +2280,10 @@ export function AdminDashboardPage() {
                           >
                             <Trash2 className="w-3.5 h-3.5" /> Delete
                           </button>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            );
-          })()}
-
-          {/* REPORTS */}
-          {tab === 'reports' && (() => {
-            const resolvedReports = reports.filter((rep) => rep.status !== 'open');
-            return (
-              <div className="space-y-3">
-                {resolvedReports.length > 0 && (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfirmState({
-                          title: `Clear ${resolvedReports.length} resolved report${resolvedReports.length === 1 ? '' : 's'}?`,
-                          description:
-                            'Deletes resolved and dismissed reports from history. Open reports remain visible for review.',
-                          confirmLabel: 'Clear History',
-                          onConfirm: async () => {
-                            setConfirmState(null);
-                            try {
-                              const batch = writeBatch(db);
-                              resolvedReports.slice(0, 400).forEach((rep) =>
-                                batch.delete(doc(db, 'reports', rep.id))
-                              );
-                              await batch.commit();
-                              showToast(`Cleared ${resolvedReports.length} report history record(s).`, 'success');
-                              void loadAll();
-                            } catch (err) {
-                              showToast(extractErrorMessage(err), 'error');
-                            }
-                          },
-                        })
-                      }
-                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Clear History
-                    </button>
-                  </div>
-                )}
-                {reports.length === 0 ? (
-                  <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
-                    No abuse reports submitted.
-                  </p>
-                ) : (
-                  reports.map((rep) => (
-                    <div
-                      key={rep.id}
-                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-white">
-                          @{rep.reporterUsername} reported @{rep.targetUsername}
-                        </p>
-                        <p className="text-xs text-purple-300">{rep.reason}</p>
-                        <p className="text-xs text-zinc-400 mt-1">{rep.details}</p>
-                        <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {rep.status}</p>
-                      </div>
-                      <div className="flex gap-2 shrink-0 flex-wrap">
-                        {rep.status === 'open' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await updateDoc(doc(db, 'reports', rep.id), {
-                                  status: 'resolved',
-                                  updatedAt: serverTimestamp(),
-                                });
-                                void loadAll();
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                            >
-                              Resolve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await updateDoc(doc(db, 'reports', rep.id), {
-                                  status: 'dismissed',
-                                  updatedAt: serverTimestamp(),
-                                });
-                                void loadAll();
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-medium"
-                            >
-                              Dismiss
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmState({
-                              title: 'Delete report record?',
-                              description: `Permanently delete this report filed by @${rep.reporterUsername} against @${rep.targetUsername}.`,
-                              confirmLabel: 'Delete',
-                              onConfirm: async () => {
-                                setConfirmState(null);
-                                try {
-                                  await deleteDoc(doc(db, 'reports', rep.id));
-                                  showToast('Report deleted.', 'success');
-                                  void loadAll();
-                                } catch (err) {
-                                  showToast(extractErrorMessage(err), 'error');
-                                }
-                              },
-                            })
-                          }
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" /> Delete
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             );
@@ -2018,296 +2292,713 @@ export function AdminDashboardPage() {
           {/* GROUPS */}
           {tab === 'groups' && (
             <div className="space-y-2">
-              {groups.map((g) => (
-                <div key={g.id} className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-semibold text-white">{g.name}</p>
-                    <p className="text-xs text-zinc-500">{g.memberCount} members</p>
+              {groups.length === 0 ? (
+                <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
+                  No groups found.
+                </p>
+              ) : (
+                groups.map((g) => (
+                  <div key={g.id} className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">{g.name}</p>
+                      <p className="text-xs text-zinc-500">{g.memberCount} members</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Permanently delete group "${g.name}"?`,
+                          description:
+                            'This permanently deletes the group record from Ember Chat. Member accounts are NOT affected.',
+                          confirmLabel: 'Delete Group',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            try {
+                              await deleteDoc(doc(db, 'groups', g.id));
+                              showToast('Group removed.', 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            }
+                          },
+                        })
+                      }
+                      className="p-2 text-[#FF4D4D] hover:bg-[#FF3030]/10 rounded-lg shrink-0"
+                      title="Delete group"
+                      aria-label="Delete group"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await deleteDoc(doc(db, 'groups', g.id));
-                      showToast('Group removed.', 'success');
-                      void loadAll();
-                    }}
-                    className="p-2 text-[#FF4D4D] hover:bg-[#FF3030]/10 rounded-lg"
-                    title="Delete group"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 
           {/* CHANNELS */}
           {tab === 'channels' && (
             <div className="space-y-2">
-              {channels.map((c) => (
-                <div key={c.id} className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-semibold text-white">{c.name}</p>
-                    <p className="text-xs text-zinc-500">@{c.username} · {c.subscriberCount} subscribers</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await deleteDoc(doc(db, 'channels', c.id));
-                      showToast('Channel removed.', 'success');
-                      void loadAll();
-                    }}
-                    className="p-2 text-[#FF4D4D] hover:bg-[#FF3030]/10 rounded-lg"
-                    title="Delete channel"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* GIFT TRANSACTION HISTORY */}
-          {tab === 'gift_history' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative flex-1 max-w-sm">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search gift, sender, or recipient..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
-                  />
-                </div>
-                <select
-                  value={ghSort}
-                  onChange={(e) => setGhSort(e.target.value as typeof ghSort)}
-                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
-                >
-                  <option value="newest">Newest first</option>
-                  <option value="oldest">Oldest first</option>
-                  <option value="price_desc">Highest price</option>
-                  <option value="price_asc">Lowest price</option>
-                </select>
-              </div>
-
-              <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
-                {ghSlice.length === 0 ? (
-                  <p className="p-8 text-center text-sm text-zinc-400">No gift transaction records found.</p>
-                ) : (
-                  ghSlice.map((g) => (
-                    <div key={g.id} className="p-4 flex items-center justify-between gap-4 text-sm">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <GiftVisual
-                          imageKey={g.imageKey}
-                          imageUrl={g.imageUrl}
-                          name={g.giftName}
-                          className="w-10 h-10 rounded-lg shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-medium text-white truncate">{g.giftName}</p>
-                          <p className="text-xs text-zinc-500 truncate">
-                            {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @{g.recipientUsername} ·{' '}
-                            {formatRelativeTime(g.createdAt)}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="font-mono font-semibold text-yellow-400 tabular-nums shrink-0">
-                        {g.price.toLocaleString()} ★
-                      </span>
+              {channels.length === 0 ? (
+                <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
+                  No channels found.
+                </p>
+              ) : (
+                channels.map((c) => (
+                  <div key={c.id} className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">{c.name}</p>
+                      <p className="text-xs text-zinc-500">@{c.username} · {c.subscriberCount} subscribers</p>
                     </div>
-                  ))
-                )}
-              </div>
-
-              {ghTotalPages > 1 && (
-                <div className="flex items-center justify-between text-xs text-zinc-400">
-                  <span>Page {ghPage} of {ghTotalPages}</span>
-                  <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={ghPage <= 1}
-                      onClick={() => setGhPage((p) => p - 1)}
-                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Permanently delete channel "${c.name}"?`,
+                          description:
+                            'This permanently deletes the channel record from Ember Chat. Subscriber accounts are NOT affected.',
+                          confirmLabel: 'Delete Channel',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            try {
+                              await deleteDoc(doc(db, 'channels', c.id));
+                              showToast('Channel removed.', 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            }
+                          },
+                        })
+                      }
+                      className="p-2 text-[#FF4D4D] hover:bg-[#FF3030]/10 rounded-lg shrink-0"
+                      title="Delete channel"
+                      aria-label="Delete channel"
                     >
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ghPage >= ghTotalPages}
-                      onClick={() => setGhPage((p) => p + 1)}
-                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
-                    >
-                      Next
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                </div>
+                ))
               )}
             </div>
           )}
 
-          {/* STAR TRANSACTIONS */}
-          {tab === 'transactions' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 min-w-[200px] max-w-sm">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="search"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search user, UID, or gift..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
-                  />
+          {/* GIFT TRANSACTION HISTORY */}
+          {tab === 'gift_history' && (() => {
+            const visibleIds = filteredGiftHistory.map((g) => g.id);
+            const selectedGhIds = visibleIds.filter((id) => selectedIds.has(id));
+            const allGhPicked =
+              visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+
+            return (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px] max-w-sm">
+                    <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search gift, sender, or recipient..."
+                      className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
+                    />
+                  </div>
+                  <select
+                    value={ghSort}
+                    onChange={(e) => setGhSort(e.target.value as typeof ghSort)}
+                    className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
+                  >
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="price_desc">Highest price</option>
+                    <option value="price_asc">Lowest price</option>
+                  </select>
+                  {visibleIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectAll(visibleIds)}
+                      className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      {allGhPicked ? <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" /> : <Square className="w-3.5 h-3.5" />}
+                      {allGhPicked ? 'Deselect' : `Select All (${visibleIds.length})`}
+                    </button>
+                  )}
+                  {selectedGhIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Permanently delete ${selectedGhIds.length} gift record${selectedGhIds.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Permanently deletes the selected gift records from Firestore (also removes them from user profiles and gift history). User wallets and Star balances are NOT modified.',
+                          confirmLabel: `Delete (${selectedGhIds.length})`,
+                          onConfirm: async () => {
+                            setBulkBusy(true);
+                            try {
+                              await batchDeleteDocs('userGifts', selectedGhIds);
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
+                              showToast(`Deleted ${selectedGhIds.length} gift record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Selected ({selectedGhIds.length})
+                    </button>
+                  )}
+                  {giftHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Clear ${giftHistory.length} gift history record${giftHistory.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Permanently deletes all loaded gift records from Firestore. User wallets, Star balances, and transaction audit logs remain untouched.',
+                          confirmLabel: 'Clear History',
+                          onConfirm: async () => {
+                            setBulkBusy(true);
+                            try {
+                              await batchDeleteDocs(
+                                'userGifts',
+                                giftHistory.map((g) => g.id)
+                              );
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
+                              showToast(`Cleared ${giftHistory.length} gift record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
+                    </button>
+                  )}
                 </div>
-                <select
-                  value={txTypeFilter}
-                  onChange={(e) => setTxTypeFilter(e.target.value as typeof txTypeFilter)}
-                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
-                >
-                  <option value="all">All types</option>
-                  <option value="star_purchase">Star Purchase</option>
-                  <option value="gift_sent">Gift Sent</option>
-                  <option value="gift_received">Gift Received</option>
-                  <option value="admin_adjust">Admin Adjust</option>
-                  <option value="demo_grant">Legacy Grant</option>
-                </select>
-                <select
-                  value={txDirFilter}
-                  onChange={(e) => setTxDirFilter(e.target.value as typeof txDirFilter)}
-                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
-                >
-                  <option value="all">All directions</option>
-                  <option value="credit">Credits (+)</option>
-                  <option value="debit">Debits (-)</option>
-                </select>
-                <select
-                  value={txSort}
-                  onChange={(e) => setTxSort(e.target.value as typeof txSort)}
-                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
-                >
-                  <option value="newest">Newest first</option>
-                  <option value="oldest">Oldest first</option>
-                  <option value="amount_desc">Highest amount</option>
-                </select>
-                {txs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmState({
-                        title: `Clear ${txs.length} transaction history record${txs.length === 1 ? '' : 's'}?`,
-                        description:
-                          'Deletes displayed Star transaction logs only. User wallets, Star balances, and gifts remain completely untouched.',
-                        confirmLabel: 'Clear History',
-                        onConfirm: async () => {
-                          setConfirmState(null);
+
+                <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                  {ghSlice.length === 0 ? (
+                    <p className="p-8 text-center text-sm text-zinc-400">No gift transaction records found.</p>
+                  ) : (
+                    ghSlice.map((g) => {
+                      const isPicked = selectedIds.has(g.id);
+                      return (
+                        <div key={g.id} className="p-4 flex items-center justify-between gap-4 text-sm">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleSelected(g.id)}
+                              className="text-zinc-400 hover:text-white shrink-0"
+                              aria-label={isPicked ? 'Deselect gift record' : 'Select gift record'}
+                            >
+                              {isPicked ? (
+                                <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
+                              ) : (
+                                <Square className="w-4 h-4" />
+                              )}
+                            </button>
+                            <GiftVisual
+                              imageKey={g.imageKey}
+                              imageUrl={g.imageUrl}
+                              name={g.giftName}
+                              className="w-10 h-10 rounded-lg shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-medium text-white truncate">
+                                {g.giftName}
+                                {g.hiddenFromProfile && (
+                                  <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white/8 text-zinc-400 font-normal">
+                                    Hidden on profile
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-xs text-zinc-500 truncate">
+                                {g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @{g.recipientUsername} ·{' '}
+                                {formatRelativeTime(g.createdAt)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="font-mono font-semibold text-yellow-400 tabular-nums">
+                              {g.price.toLocaleString()} ★
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'Permanently delete gift record?',
+                                  description: `Removes "${g.giftName}" (${g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @${g.recipientUsername}) from Firestore. User wallets and Star balances are NOT modified.`,
+                                  confirmLabel: 'Delete',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    try {
+                                      await deleteDoc(doc(db, 'userGifts', g.id));
+                                      showToast('Gift record deleted.', 'success');
+                                      void loadAll();
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    }
+                                  },
+                                })
+                              }
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300"
+                              title="Delete gift record"
+                              aria-label="Delete gift record"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {ghTotalPages > 1 && (
+                  <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <span>Page {ghPage} of {ghTotalPages}</span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={ghPage <= 1}
+                        onClick={() => setGhPage((p) => p - 1)}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={ghPage >= ghTotalPages}
+                        onClick={() => setGhPage((p) => p + 1)}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* STAR TRANSACTIONS */}
+          {tab === 'transactions' && (() => {
+            const visibleTxIds = filteredTxs.map((t) => t.id);
+            const selectedTxIds = visibleTxIds.filter((id) => selectedIds.has(id));
+            const allTxPicked =
+              visibleTxIds.length > 0 && visibleTxIds.every((id) => selectedIds.has(id));
+
+            return (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px] max-w-sm">
+                    <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search user, UID, or gift..."
+                      className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
+                    />
+                  </div>
+                  <select
+                    value={txTypeFilter}
+                    onChange={(e) => setTxTypeFilter(e.target.value as typeof txTypeFilter)}
+                    className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
+                  >
+                    <option value="all">All types</option>
+                    <option value="star_purchase">Star Purchase</option>
+                    <option value="gift_sent">Gift Sent</option>
+                    <option value="gift_received">Gift Received</option>
+                    <option value="admin_adjust">Admin Adjust</option>
+                    <option value="demo_grant">Legacy Grant</option>
+                  </select>
+                  <select
+                    value={txDirFilter}
+                    onChange={(e) => setTxDirFilter(e.target.value as typeof txDirFilter)}
+                    className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
+                  >
+                    <option value="all">All directions</option>
+                    <option value="credit">Credits (+)</option>
+                    <option value="debit">Debits (-)</option>
+                  </select>
+                  <select
+                    value={txSort}
+                    onChange={(e) => setTxSort(e.target.value as typeof txSort)}
+                    className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
+                  >
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="amount_desc">Highest amount</option>
+                  </select>
+                  {visibleTxIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectAll(visibleTxIds)}
+                      className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      {allTxPicked ? <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" /> : <Square className="w-3.5 h-3.5" />}
+                      {allTxPicked ? 'Deselect' : `Select All (${visibleTxIds.length})`}
+                    </button>
+                  )}
+                  {selectedTxIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Permanently delete ${selectedTxIds.length} transaction record${selectedTxIds.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Permanently deletes the selected Star transaction log entries. User wallets, Star balances, and gifts remain completely untouched.',
+                          confirmLabel: `Delete (${selectedTxIds.length})`,
+                          onConfirm: async () => {
+                            setBulkBusy(true);
+                            try {
+                              await batchDeleteDocs('starTransactions', selectedTxIds);
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
+                              showToast(`Deleted ${selectedTxIds.length} transaction record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Selected ({selectedTxIds.length})
+                    </button>
+                  )}
+                  {txs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Clear ${txs.length} transaction history record${txs.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Permanently deletes all loaded Star transaction logs only. User wallets, Star balances, and gifts remain completely untouched.',
+                          confirmLabel: 'Clear History',
+                          onConfirm: async () => {
+                            setBulkBusy(true);
+                            try {
+                              await batchDeleteDocs(
+                                'starTransactions',
+                                txs.map((t) => t.id)
+                              );
+                              setSelectedIds(new Set());
+                              setConfirmState(null);
+                              showToast(`Cleared ${txs.length} transaction record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setBulkBusy(false);
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
+                    </button>
+                  )}
+                </div>
+
+                <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                  {txSlice.length === 0 ? (
+                    <p className="p-8 text-center text-sm text-zinc-400">No transactions match filters.</p>
+                  ) : (
+                    txSlice.map((t) => {
+                      const usr = userMap.get(t.userId);
+                      const isPicked = selectedIds.has(t.id);
+                      return (
+                        <div key={t.id} className="p-4 flex items-center justify-between gap-4 text-sm">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleSelected(t.id)}
+                              className="text-zinc-400 hover:text-white shrink-0"
+                              aria-label={isPicked ? 'Deselect transaction' : 'Select transaction'}
+                            >
+                              {isPicked ? (
+                                <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
+                              ) : (
+                                <Square className="w-4 h-4" />
+                              )}
+                            </button>
+                            <div className="min-w-0">
+                              <p className="font-medium text-white truncate">{t.giftName || t.type}</p>
+                              <p className="text-xs text-zinc-500 truncate">
+                                {usr ? `@${usr.username}` : t.userId.slice(0, 14)} ·{' '}
+                                <span className="capitalize">{t.type.replace(/_/g, ' ')}</span>
+                                {t.type === 'admin_adjust' && t.counterpartyId ? ` · Admin ID: ${t.counterpartyId}` : ''} ·{' '}
+                                {formatRelativeTime(t.createdAt)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                t.direction === 'credit' ? 'text-emerald-400' : 'text-yellow-400'
+                              }`}
+                            >
+                              {t.direction === 'credit' ? '+' : '-'}{t.amount.toLocaleString()} ★
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'Permanently delete transaction record?',
+                                  description:
+                                    'Removes this log entry from transaction history. User wallet balances are NOT changed.',
+                                  confirmLabel: 'Delete',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    try {
+                                      await deleteDoc(doc(db, 'starTransactions', t.id));
+                                      showToast('Transaction record deleted.', 'success');
+                                      void loadAll();
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    }
+                                  },
+                                })
+                              }
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300"
+                              title="Delete transaction record"
+                              aria-label="Delete transaction record"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {txTotalPages > 1 && (
+                  <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <span>Page {txPage} of {txTotalPages}</span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={txPage <= 1}
+                        onClick={() => setTxPage((p) => p - 1)}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={txPage >= txTotalPages}
+                        onClick={() => setTxPage((p) => p + 1)}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* ADMIN ACTIVITY & NOTIFICATIONS */}
+          {tab === 'activity' && (() => {
+            const allNotifIds = adminNotifs.map((n) => n.id);
+            const selectedNotifIds = allNotifIds.filter((id) => selectedIds.has(id));
+            const allNotifsPicked =
+              allNotifIds.length > 0 && allNotifIds.every((id) => selectedIds.has(id));
+            const unreadCount = adminNotifs.filter((n) => !n.read).length;
+
+            return (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm text-zinc-300">
+                    <Bell className="w-4 h-4 text-[#8B5CF6]" />
+                    <span>Admin Notifications & Activity ({adminNotifs.length})</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {unreadCount > 0 && profile?.uid && (
+                      <button
+                        type="button"
+                        onClick={async () => {
                           try {
-                            const batch = writeBatch(db);
-                            txs.slice(0, 400).forEach((t) =>
-                              batch.delete(doc(db, 'starTransactions', t.id))
-                            );
-                            await batch.commit();
-                            showToast(`Cleared ${Math.min(txs.length, 400)} transaction record(s).`, 'success');
-                            void loadAll();
+                            await markAllNotificationsRead(profile.uid);
+                            showToast('All notifications marked as read.', 'success');
                           } catch (err) {
                             showToast(extractErrorMessage(err), 'error');
                           }
-                        },
-                      })
-                    }
-                    className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 ml-auto"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Clear History
-                  </button>
-                )}
-              </div>
+                        }}
+                        className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                        Mark all read
+                      </button>
+                    )}
+                    {allNotifIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectAll(allNotifIds)}
+                        className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                      >
+                        {allNotifsPicked ? <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" /> : <Square className="w-3.5 h-3.5" />}
+                        {allNotifsPicked ? 'Deselect' : `Select All (${allNotifIds.length})`}
+                      </button>
+                    )}
+                    {selectedNotifIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: `Permanently delete ${selectedNotifIds.length} notification${selectedNotifIds.length === 1 ? '' : 's'}?`,
+                            description:
+                              'Removes the selected notifications from your admin activity log. Related user records are untouched.',
+                            confirmLabel: `Delete (${selectedNotifIds.length})`,
+                            onConfirm: async () => {
+                              setBulkBusy(true);
+                              try {
+                                await deleteNotificationsBatch(selectedNotifIds);
+                                setSelectedIds(new Set());
+                                setConfirmState(null);
+                                showToast(`Deleted ${selectedNotifIds.length} notification(s).`, 'success');
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setBulkBusy(false);
+                              }
+                            },
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Selected ({selectedNotifIds.length})
+                      </button>
+                    )}
+                    {adminNotifs.length > 0 && profile?.uid && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: `Clear all ${adminNotifs.length} admin notifications?`,
+                            description:
+                              'Permanently deletes your admin notification and activity history. User accounts, requests, and transactions are untouched.',
+                            confirmLabel: 'Clear All',
+                            onConfirm: async () => {
+                              setBulkBusy(true);
+                              try {
+                                await clearAllNotifications(profile.uid);
+                                setSelectedIds(new Set());
+                                setConfirmState(null);
+                                showToast('Admin activity history cleared.', 'success');
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setBulkBusy(false);
+                              }
+                            },
+                          })
+                        }
+                        className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear All
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-              <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
-                {txSlice.length === 0 ? (
-                  <p className="p-8 text-center text-sm text-zinc-400">No transactions match filters.</p>
+                {adminNotifs.length === 0 ? (
+                  <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
+                    No admin notifications or activity records yet.
+                  </p>
                 ) : (
-                  txSlice.map((t) => {
-                    const usr = userMap.get(t.userId);
-                    return (
-                      <div key={t.id} className="p-4 flex items-center justify-between gap-4 text-sm">
-                        <div className="min-w-0">
-                          <p className="font-medium text-white truncate">{t.giftName || t.type}</p>
-                          <p className="text-xs text-zinc-500 truncate">
-                            {usr ? `@${usr.username}` : t.userId.slice(0, 14)} ·{' '}
-                            <span className="capitalize">{t.type.replace(/_/g, ' ')}</span>
-                            {t.type === 'admin_adjust' && t.counterpartyId ? ` · Admin ID: ${t.counterpartyId}` : ''} ·{' '}
-                            {formatRelativeTime(t.createdAt)}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span
-                            className={`font-mono font-semibold tabular-nums ${
-                              t.direction === 'credit' ? 'text-emerald-400' : 'text-yellow-400'
-                            }`}
-                          >
-                            {t.direction === 'credit' ? '+' : '-'}{t.amount.toLocaleString()} ★
-                          </span>
+                  <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                    {adminNotifs.map((n) => {
+                      const isPicked = selectedIds.has(n.id);
+                      return (
+                        <div
+                          key={n.id}
+                          className={`p-4 flex items-start justify-between gap-3 ${
+                            !n.read ? 'bg-[#8B5CF6]/5' : ''
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleSelected(n.id)}
+                              className="mt-0.5 text-zinc-400 hover:text-white shrink-0"
+                              aria-label={isPicked ? 'Deselect notification' : 'Select notification'}
+                            >
+                              {isPicked ? (
+                                <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
+                              ) : (
+                                <Square className="w-4 h-4" />
+                              )}
+                            </button>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-sm font-semibold text-white">{n.title}</p>
+                                {!n.read && (
+                                  <span className="w-2 h-2 rounded-full bg-[#8B5CF6]" aria-label="Unread" />
+                                )}
+                              </div>
+                              <p className="text-xs text-zinc-400 mt-0.5">{n.body}</p>
+                              <p className="text-[11px] text-zinc-500 mt-1">
+                                @{n.actorUsername} · {formatRelativeTime(n.createdAt)}
+                              </p>
+                            </div>
+                          </div>
                           <button
                             type="button"
                             onClick={() =>
                               setConfirmState({
-                                title: 'Delete transaction record?',
-                                description:
-                                  'Removes this log entry from transaction history. User wallet balances are NOT changed.',
+                                title: 'Delete notification?',
+                                description: `Permanently delete "${n.title}" from your admin activity log.`,
                                 confirmLabel: 'Delete',
                                 onConfirm: async () => {
                                   setConfirmState(null);
                                   try {
-                                    await deleteDoc(doc(db, 'starTransactions', t.id));
-                                    showToast('Transaction record deleted.', 'success');
-                                    void loadAll();
+                                    await deleteNotification(n.id);
+                                    showToast('Notification deleted.', 'success');
                                   } catch (err) {
                                     showToast(extractErrorMessage(err), 'error');
                                   }
                                 },
                               })
                             }
-                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300"
-                            title="Delete transaction record"
-                            aria-label="Delete transaction record"
+                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 shrink-0"
+                            title="Delete notification"
+                            aria-label="Delete notification"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      </div>
-                    );
-                  })
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-
-              {txTotalPages > 1 && (
-                <div className="flex items-center justify-between text-xs text-zinc-400">
-                  <span>Page {txPage} of {txTotalPages}</span>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={txPage <= 1}
-                      onClick={() => setTxPage((p) => p - 1)}
-                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
-                    >
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      disabled={txPage >= txTotalPages}
-                      onClick={() => setTxPage((p) => p + 1)}
-                      className="px-3 py-1.5 rounded-lg bg-white/8 disabled:opacity-40 text-white"
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })()}
         </>
       )}
 
@@ -2640,7 +3331,10 @@ export function AdminDashboardPage() {
         title={confirmState?.title || ''}
         description={confirmState?.description || ''}
         confirmLabel={confirmState?.confirmLabel || 'Confirm'}
-        onCancel={() => setConfirmState(null)}
+        loading={bulkBusy}
+        onCancel={() => {
+          if (!bulkBusy) setConfirmState(null);
+        }}
         onConfirm={() => {
           if (confirmState) void confirmState.onConfirm();
         }}

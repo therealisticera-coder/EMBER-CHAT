@@ -108,6 +108,9 @@ export interface UserGift {
   recipientUsername: string;
   message: string;
   isAnonymous: boolean;
+  hiddenFromProfile?: boolean;
+  hiddenByRecipient?: boolean;
+  hiddenBySender?: boolean;
   createdAt: Timestamp | null;
 }
 
@@ -120,6 +123,7 @@ export interface StarTransaction {
   giftName: string;
   amount: number;
   direction: 'credit' | 'debit';
+  hiddenByOwner?: boolean;
   createdAt: Timestamp | null;
 }
 

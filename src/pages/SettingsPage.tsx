@@ -53,6 +53,7 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [confirmClearBlocks, setConfirmClearBlocks] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -328,10 +329,22 @@ export function SettingsPage() {
 
       {/* Blocked Accounts */}
       <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-3">
-        <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <Ban className="w-4 h-4 text-[#8B5CF6]" />
-          Blocked Accounts ({blocks.length})
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-white flex items-center gap-2">
+            <Ban className="w-4 h-4 text-[#8B5CF6]" />
+            Blocked Accounts ({blocks.length})
+          </h2>
+          {blocks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmClearBlocks(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+            >
+              <Trash2 className="w-3 h-3" />
+              Unblock All
+            </button>
+          )}
+        </div>
         {blocks.length === 0 ? (
           <p className="text-xs text-zinc-500">You have not blocked any accounts.</p>
         ) : (
@@ -341,7 +354,15 @@ export function SettingsPage() {
                 <span className="font-mono text-xs text-zinc-300 truncate">{b.blockedId}</span>
                 <button
                   type="button"
-                  onClick={() => profile && void unblockUser(profile.uid, b.blockedId)}
+                  onClick={async () => {
+                    if (!profile) return;
+                    try {
+                      await unblockUser(profile.uid, b.blockedId);
+                      showToast('Account unblocked.', 'success');
+                    } catch (err) {
+                      showToast(extractErrorMessage(err), 'error');
+                    }
+                  }}
                   className="text-xs text-[#8B5CF6] hover:underline"
                 >
                   Unblock
@@ -382,6 +403,24 @@ export function SettingsPage() {
         onConfirm={async () => {
           setConfirmLogout(false);
           await logout();
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmClearBlocks}
+        title={`Unblock all ${blocks.length} account${blocks.length === 1 ? '' : 's'}?`}
+        description="Removes every account from your blocked list so they can interact with you again."
+        confirmLabel="Unblock All"
+        onCancel={() => setConfirmClearBlocks(false)}
+        onConfirm={async () => {
+          setConfirmClearBlocks(false);
+          if (!profile) return;
+          try {
+            await Promise.all(blocks.map((b) => unblockUser(profile.uid, b.blockedId)));
+            showToast('Blocked accounts cleared.', 'success');
+          } catch (err) {
+            showToast(extractErrorMessage(err), 'error');
+          }
         }}
       />
 

@@ -9,18 +9,25 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  Check,
+  CheckSquare,
   Clock,
+  Eye,
+  EyeOff,
   Gift,
   History,
   Lock,
   Send,
   ShoppingBag,
+  Square,
   Star,
+  Trash2,
   Trophy,
   X,
 } from 'lucide-react';
 import { db } from '../firebase/config';
 import { Avatar } from '../components/Avatar';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -29,6 +36,15 @@ import {
   sendGiftTransaction,
   submitStarPurchaseRequest,
 } from '../services/gifts';
+import {
+  batchDeleteResolvedStarPurchaseRequests,
+  batchSetGiftHistoryVisibility,
+  batchSetTransactionsHidden,
+  deleteResolvedStarPurchaseRequest,
+  setGiftHistoryVisibility,
+  setGiftProfileVisibility,
+  setTransactionHidden,
+} from '../services/history';
 import type {
   DirectChat,
   Friendship,
@@ -42,13 +58,14 @@ import { playGiftChime } from '../utils/audio';
 import { extractErrorMessage, formatRelativeTime } from '../utils/format';
 import { CATEGORY_LABELS } from '../utils/giftCatalog';
 
-type StarsTab = 'store' | 'requests' | 'leaderboard' | 'history';
+type StarsTab = 'store' | 'my_gifts' | 'requests' | 'leaderboard' | 'history';
 
 export function StarsGiftsPage() {
   const { profile, wallet, authReady } = useAuth();
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<StarsTab>('store');
+  const [giftHistSide, setGiftHistSide] = useState<'received' | 'sent'>('received');
   const [category, setCategory] = useState<'all' | GiftCategory>('all');
   const [catalog, setCatalog] = useState<GiftCatalogItem[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
@@ -56,6 +73,19 @@ export function StarsGiftsPage() {
   const [transactions, setTransactions] = useState<StarTransaction[]>([]);
   const [requests, setRequests] = useState<StarPurchaseRequest[]>([]);
   const [allGifts, setAllGifts] = useState<UserGift[]>([]);
+  const [receivedGifts, setReceivedGifts] = useState<UserGift[]>([]);
+  const [sentGifts, setSentGifts] = useState<UserGift[]>([]);
+
+  // Selection & Clear Controls
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [actionBusy, setActionBusy] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   const [selectedGift, setSelectedGift] = useState<GiftCatalogItem | null>(null);
   const [recipientUid, setRecipientUid] = useState('');
@@ -71,6 +101,11 @@ export function StarsGiftsPage() {
   const buyInFlightRef = useRef(false);
 
   useEffect(() => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  }, [tab, giftHistSide]);
+
+  useEffect(() => {
     if (!authReady || !profile?.uid) return;
     const uCat = onSnapshot(query(collection(db, 'giftsCatalog'), limit(100)), (snap) => {
       const list = snap.docs.map((d) => d.data() as GiftCatalogItem);
@@ -82,7 +117,7 @@ export function StarsGiftsPage() {
       query(
         collection(db, 'starTransactions'),
         where('userId', '==', profile.uid),
-        limit(80)
+        limit(100)
       ),
       (snap) => {
         const list = snap.docs.map((d) => d.data() as StarTransaction);
@@ -100,6 +135,24 @@ export function StarsGiftsPage() {
         const list = snap.docs.map((d) => d.data() as StarPurchaseRequest);
         list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
         setRequests(list);
+      },
+      () => {}
+    );
+    const uRecv = onSnapshot(
+      query(collection(db, 'userGifts'), where('recipientId', '==', profile.uid), limit(80)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as UserGift);
+        list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setReceivedGifts(list);
+      },
+      () => {}
+    );
+    const uSent = onSnapshot(
+      query(collection(db, 'userGifts'), where('senderId', '==', profile.uid), limit(80)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as UserGift);
+        list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setSentGifts(list);
       },
       () => {}
     );
@@ -123,7 +176,7 @@ export function StarsGiftsPage() {
       });
       setKnownRecipientUids(Array.from(ids));
     });
-    return () => { uCat(); uTx(); uReq(); };
+    return () => { uCat(); uTx(); uReq(); uRecv(); uSent(); };
   }, [authReady, profile?.uid]);
 
   const userMap = useUserProfilesByIds(knownRecipientUids, authReady && Boolean(profile?.uid));
@@ -294,6 +347,16 @@ export function StarsGiftsPage() {
           </button>
           <button
             type="button"
+            onClick={() => setTab('my_gifts')}
+            className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              tab === 'my_gifts' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            My Gifts
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('requests')}
             className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               tab === 'requests' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
@@ -422,54 +485,532 @@ export function StarsGiftsPage() {
         )
       )}
 
-      {/* User Star Purchase Requests */}
-      {tab === 'requests' && (
-        <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
-          {requests.length === 0 ? (
-            <div className="p-10 text-center space-y-3">
-              <ShoppingBag className="w-8 h-8 text-zinc-600 mx-auto" />
-              <p className="text-sm text-zinc-300">No Star purchase requests yet</p>
-              <button
-                type="button"
-                onClick={() => setShowBuyStars(true)}
-                className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white"
-              >
-                Request Stars
-              </button>
-            </div>
-          ) : (
-            <div className="divide-y divide-white/8">
-              {requests.map((req) => (
-                <div key={req.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-white font-mono tabular-nums">
-                        {req.requestedAmount.toLocaleString()} ★ requested
-                      </span>
-                      {statusBadge(req.status)}
-                      {req.status === 'approved' && req.approvedAmount > 0 && (
-                        <span className="text-xs font-mono text-emerald-400 tabular-nums">
-                          +{req.approvedAmount.toLocaleString()} ★ credited
-                        </span>
-                      )}
-                    </div>
-                    {req.note && <p className="text-xs text-zinc-300">{req.note}</p>}
-                    {req.reviewNote && (
-                      <p className="text-xs text-zinc-400">
-                        Admin note: <span className="text-zinc-200">{req.reviewNote}</span>
-                      </p>
-                    )}
-                    <div className="flex items-center gap-3 text-[11px] text-zinc-500 flex-wrap">
-                      <span>{formatRelativeTime(req.createdAt)}</span>
-                      <span className="font-mono text-zinc-500">ID: {req.id}</span>
-                    </div>
-                  </div>
+      {/* My Personal Gift History (Received & Sent — Separate from Profile Display) */}
+      {tab === 'my_gifts' && (() => {
+        const visibleReceived = receivedGifts.filter((g) => g.hiddenByRecipient !== true);
+        const visibleSent = sentGifts.filter((g) => g.hiddenBySender !== true);
+        const currentList = giftHistSide === 'received' ? visibleReceived : visibleSent;
+        const allSelected =
+          currentList.length > 0 && currentList.every((g) => selectedIds.has(g.id));
+
+        const toggleSelect = (id: string) => {
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          });
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setGiftHistSide('received')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    giftHistSide === 'received' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Received ({visibleReceived.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGiftHistSide('sent')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    giftHistSide === 'sent' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Sent ({visibleSent.length})
+                </button>
+              </div>
+
+              {currentList.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectMode ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (allSelected) setSelectedIds(new Set());
+                          else setSelectedIds(new Set(currentList.map((g) => g.id)));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                      >
+                        {allSelected ? (
+                          <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" />
+                        ) : (
+                          <Square className="w-3.5 h-3.5" />
+                        )}
+                        {allSelected ? 'Deselect All' : 'Select All'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0 || actionBusy}
+                        onClick={() => {
+                          const ids = Array.from(selectedIds);
+                          setConfirmState({
+                            title: `Remove ${ids.length} gift${ids.length === 1 ? '' : 's'} from history?`,
+                            description:
+                              giftHistSide === 'received'
+                                ? 'Hides these gifts from your personal Received Gifts history only. Your profile display, sender records, and Star balances are NOT modified.'
+                                : 'Hides these gifts from your personal Sent Gifts history only. The recipient’s gift, profile display, and Star balances are NOT modified.',
+                            confirmLabel: 'Remove from History',
+                            onConfirm: async () => {
+                              setConfirmState(null);
+                              setActionBusy(true);
+                              try {
+                                await batchSetGiftHistoryVisibility(
+                                  ids,
+                                  giftHistSide === 'received' ? 'recipient' : 'sender',
+                                  true
+                                );
+                                setSelectedIds(new Set());
+                                setSelectMode(false);
+                                showToast(`Removed ${ids.length} item(s) from gift history.`, 'success');
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setActionBusy(false);
+                              }
+                            },
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-200 inline-flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove ({selectedIds.size})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectMode(false);
+                          setSelectedIds(new Set());
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectMode(true);
+                          setSelectedIds(new Set());
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        Select
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => {
+                          const ids = currentList.map((g) => g.id);
+                          setConfirmState({
+                            title: `Clear all ${giftHistSide} gift history?`,
+                            description:
+                              giftHistSide === 'received'
+                                ? 'Hides these records from your Received Gifts history only. Your profile display (showcase), sender records, and Star transactions remain intact.'
+                                : 'Hides these records from your Sent Gifts history only. The recipient’s gift, profile display, and Star transactions remain intact.',
+                            confirmLabel: 'Clear History',
+                            onConfirm: async () => {
+                              setConfirmState(null);
+                              setActionBusy(true);
+                              try {
+                                await batchSetGiftHistoryVisibility(
+                                  ids,
+                                  giftHistSide === 'received' ? 'recipient' : 'sender',
+                                  true
+                                );
+                                setSelectedIds(new Set());
+                                showToast(`${giftHistSide === 'received' ? 'Received' : 'Sent'} gift history cleared.`, 'success');
+                              } catch (err) {
+                                showToast(extractErrorMessage(err), 'error');
+                              } finally {
+                                setActionBusy(false);
+                              }
+                            },
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Clear History
+                      </button>
+                    </>
+                  )}
                 </div>
-              ))}
+              )}
             </div>
-          )}
-        </div>
-      )}
+
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
+              {currentList.length === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
+                  <p className="text-sm text-zinc-300">
+                    No {giftHistSide} gift history entries
+                  </p>
+                  <p className="text-xs text-zinc-500">
+                    {giftHistSide === 'received'
+                      ? 'Profile display visibility is managed separately from your gift history.'
+                      : 'Gifts you send will appear here.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/8">
+                  {currentList.map((g) => {
+                    const selected = selectedIds.has(g.id);
+                    const isHiddenProfile = g.hiddenFromProfile === true;
+                    return (
+                      <div
+                        key={g.id}
+                        className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          selected ? 'bg-[#171230]' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {selectMode && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSelect(g.id)}
+                              className="w-5 h-5 rounded-md border border-white/25 bg-black/40 flex items-center justify-center shrink-0"
+                              aria-label={selected ? 'Deselect gift' : 'Select gift'}
+                            >
+                              {selected && <Check className="w-3.5 h-3.5 text-[#8B5CF6]" />}
+                            </button>
+                          )}
+                          <GiftVisual
+                            imageKey={g.imageKey}
+                            imageUrl={g.imageUrl}
+                            name={g.giftName}
+                            className="w-12 h-12 rounded-xl shrink-0"
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-sm font-semibold text-white truncate">{g.giftName}</p>
+                            <p className="text-xs text-zinc-400 truncate">
+                              {giftHistSide === 'received'
+                                ? `From ${g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`}`
+                                : `To @${g.recipientUsername}`}{' '}
+                              · {formatRelativeTime(g.createdAt)}
+                            </p>
+                            {g.message && <p className="text-xs text-zinc-500 truncate italic">"{g.message}"</p>}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          <span className="font-mono text-xs font-semibold text-yellow-400 tabular-nums mr-1">
+                            {g.price.toLocaleString()} ★
+                          </span>
+                          {giftHistSide === 'received' && !selectMode && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={async () => {
+                                setActionBusy(true);
+                                try {
+                                  await setGiftProfileVisibility(g.id, !isHiddenProfile);
+                                  showToast(
+                                    isHiddenProfile
+                                      ? `"${g.giftName}" restored to your profile showcase.`
+                                      : `"${g.giftName}" removed from your profile showcase.`,
+                                    'success'
+                                  );
+                                } catch (err) {
+                                  showToast(extractErrorMessage(err), 'error');
+                                } finally {
+                                  setActionBusy(false);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs text-zinc-200 inline-flex items-center gap-1 disabled:opacity-40"
+                            >
+                              {isHiddenProfile ? (
+                                <>
+                                  <Eye className="w-3.5 h-3.5 text-[#8B5CF6]" /> Show on Profile
+                                </>
+                              ) : (
+                                <>
+                                  <EyeOff className="w-3.5 h-3.5" /> Hide from Profile
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {!selectMode && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'Remove from gift history?',
+                                  description:
+                                    giftHistSide === 'received'
+                                      ? 'Hides this gift from your Received Gifts history only. Profile showcase display, sender records, and Star balances are NOT changed.'
+                                      : 'Hides this gift from your Sent Gifts history only. The recipient’s gift and Star balances are NOT changed.',
+                                  confirmLabel: 'Remove from History',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    setActionBusy(true);
+                                    try {
+                                      await setGiftHistoryVisibility(
+                                        g.id,
+                                        giftHistSide === 'received' ? 'recipient' : 'sender',
+                                        true
+                                      );
+                                      showToast('Removed from gift history.', 'success');
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    } finally {
+                                      setActionBusy(false);
+                                    }
+                                  },
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1 disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* User Star Purchase Requests */}
+      {tab === 'requests' && (() => {
+        const resolvedReqs = requests.filter((r) => r.status !== 'pending');
+        const allResolvedSelected =
+          resolvedReqs.length > 0 && resolvedReqs.every((r) => selectedIds.has(r.id));
+
+        const toggleSelect = (id: string) => {
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          });
+        };
+
+        return (
+          <div className="space-y-3">
+            {resolvedReqs.length > 0 && (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {selectMode ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allResolvedSelected) setSelectedIds(new Set());
+                        else setSelectedIds(new Set(resolvedReqs.map((r) => r.id)));
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      {allResolvedSelected ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5" />
+                      )}
+                      {allResolvedSelected ? 'Deselect All' : 'Select Resolved'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0 || actionBusy}
+                      onClick={() => {
+                        const ids = Array.from(selectedIds);
+                        setConfirmState({
+                          title: `Delete ${ids.length} resolved request${ids.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Permanently deletes the selected approved/rejected request history records. Your Stars wallet balance is NOT affected.',
+                          confirmLabel: 'Delete Selected',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            setActionBusy(true);
+                            try {
+                              await batchDeleteResolvedStarPurchaseRequests(ids);
+                              setSelectedIds(new Set());
+                              setSelectMode(false);
+                              showToast(`Deleted ${ids.length} request history record(s).`, 'success');
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setActionBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-200 inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete ({selectedIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectMode(false);
+                        setSelectedIds(new Set());
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectMode(true);
+                        setSelectedIds(new Set());
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      Select
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        const ids = resolvedReqs.map((r) => r.id);
+                        setConfirmState({
+                          title: `Clear ${ids.length} resolved request${ids.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Deletes only approved and rejected Star purchase request records. Pending requests and your Stars wallet remain untouched.',
+                          confirmLabel: 'Clear Resolved',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            setActionBusy(true);
+                            try {
+                              await batchDeleteResolvedStarPurchaseRequests(ids);
+                              setSelectedIds(new Set());
+                              showToast(`Cleared ${ids.length} resolved request(s).`, 'success');
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setActionBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
+              {requests.length === 0 ? (
+                <div className="p-10 text-center space-y-3">
+                  <ShoppingBag className="w-8 h-8 text-zinc-600 mx-auto" />
+                  <p className="text-sm text-zinc-300">No Star purchase requests yet</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowBuyStars(true)}
+                    className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white"
+                  >
+                    Request Stars
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/8">
+                  {requests.map((req) => {
+                    const isResolved = req.status !== 'pending';
+                    const selected = selectedIds.has(req.id);
+                    return (
+                      <div
+                        key={req.id}
+                        className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                          selected ? 'bg-[#171230]' : ''
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          {selectMode && isResolved && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSelect(req.id)}
+                              className="mt-1 w-5 h-5 rounded-md border border-white/25 bg-black/40 flex items-center justify-center shrink-0"
+                              aria-label={selected ? 'Deselect request' : 'Select request'}
+                            >
+                              {selected && <Check className="w-3.5 h-3.5 text-[#8B5CF6]" />}
+                            </button>
+                          )}
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-white font-mono tabular-nums">
+                                {req.requestedAmount.toLocaleString()} ★ requested
+                              </span>
+                              {statusBadge(req.status)}
+                              {req.status === 'approved' && req.approvedAmount > 0 && (
+                                <span className="text-xs font-mono text-emerald-400 tabular-nums">
+                                  +{req.approvedAmount.toLocaleString()} ★ credited
+                                </span>
+                              )}
+                            </div>
+                            {req.note && <p className="text-xs text-zinc-300">{req.note}</p>}
+                            {req.reviewNote && (
+                              <p className="text-xs text-zinc-400">
+                                Admin note: <span className="text-zinc-200">{req.reviewNote}</span>
+                              </p>
+                            )}
+                            <div className="flex items-center gap-3 text-[11px] text-zinc-500 flex-wrap">
+                              <span>{formatRelativeTime(req.createdAt)}</span>
+                              <span className="font-mono text-zinc-500">ID: {req.id}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isResolved && !selectMode && (
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={() =>
+                              setConfirmState({
+                                title: 'Delete Star request record?',
+                                description: `Permanently deletes this ${req.status} request from your history. Your Stars wallet balance is NOT affected.`,
+                                confirmLabel: 'Delete',
+                                onConfirm: async () => {
+                                  setConfirmState(null);
+                                  setActionBusy(true);
+                                  try {
+                                    await deleteResolvedStarPurchaseRequest(req.id);
+                                    showToast('Request history record deleted.', 'success');
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  } finally {
+                                    setActionBusy(false);
+                                  }
+                                },
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1 shrink-0 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Leaderboard */}
       {tab === 'leaderboard' && (
@@ -506,36 +1047,215 @@ export function StarsGiftsPage() {
         </div>
       )}
 
-      {/* Transactions */}
-      {tab === 'history' && (
-        <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
-          {transactions.length === 0 ? (
-            <div className="p-10 text-center text-sm text-zinc-400">
-              No Star transactions yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-white/8">
-              {transactions.map((tx) => (
-                <div key={tx.id} className="p-4 flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-white">{tx.giftName || tx.type}</p>
-                    <p className="text-xs text-zinc-500 capitalize">
-                      {tx.type.replace(/_/g, ' ')} · {formatRelativeTime(tx.createdAt)}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-mono font-semibold text-sm tabular-nums ${
-                      tx.direction === 'credit' ? 'text-emerald-400' : 'text-[#8B5CF6]'
-                    }`}
-                  >
-                    {tx.direction === 'credit' ? '+' : '-'}{tx.amount.toLocaleString()} ★
-                  </span>
+      {/* Transactions (User Soft-Hide Display Only — Financial Logs Preserved) */}
+      {tab === 'history' && (() => {
+        const visibleTxs = transactions.filter((tx) => tx.hiddenByOwner !== true);
+        const allTxSelected =
+          visibleTxs.length > 0 && visibleTxs.every((tx) => selectedIds.has(tx.id));
+
+        const toggleSelect = (id: string) => {
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          });
+        };
+
+        return (
+          <div className="space-y-3">
+            {visibleTxs.length > 0 && (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {selectMode ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allTxSelected) setSelectedIds(new Set());
+                        else setSelectedIds(new Set(visibleTxs.map((tx) => tx.id)));
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                    >
+                      {allTxSelected ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-[#8B5CF6]" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5" />
+                      )}
+                      {allTxSelected ? 'Deselect All' : 'Select All'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0 || actionBusy}
+                      onClick={() => {
+                        const ids = Array.from(selectedIds);
+                        setConfirmState({
+                          title: `Clear ${ids.length} selected transaction${ids.length === 1 ? '' : 's'} from display?`,
+                          description:
+                            'Hides these entries from your personal Transactions view only. Underlying financial audit records and your Stars balance are never deleted.',
+                          confirmLabel: 'Clear Selected',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            setActionBusy(true);
+                            try {
+                              await batchSetTransactionsHidden(ids, true);
+                              setSelectedIds(new Set());
+                              setSelectMode(false);
+                              showToast(`Cleared ${ids.length} transaction(s) from your history.`, 'success');
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setActionBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-200 inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear ({selectedIds.size})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectMode(false);
+                        setSelectedIds(new Set());
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectMode(true);
+                        setSelectedIds(new Set());
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      Select
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        const ids = visibleTxs.map((tx) => tx.id);
+                        setConfirmState({
+                          title: 'Clear transaction history display?',
+                          description:
+                            'Hides all displayed transactions from your view only. Your Stars balance, gifts, and underlying audit logs remain completely intact.',
+                          confirmLabel: 'Clear History',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            setActionBusy(true);
+                            try {
+                              await batchSetTransactionsHidden(ids, true);
+                              setSelectedIds(new Set());
+                              showToast('Transaction history cleared from display.', 'success');
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            } finally {
+                              setActionBusy(false);
+                            }
+                          },
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
+              {visibleTxs.length === 0 ? (
+                <div className="p-10 text-center text-sm text-zinc-400">
+                  No Star transactions to display.
                 </div>
-              ))}
+              ) : (
+                <div className="divide-y divide-white/8">
+                  {visibleTxs.map((tx) => {
+                    const selected = selectedIds.has(tx.id);
+                    return (
+                      <div
+                        key={tx.id}
+                        className={`p-4 flex items-center justify-between gap-4 ${
+                          selected ? 'bg-[#171230]' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {selectMode && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSelect(tx.id)}
+                              className="w-5 h-5 rounded-md border border-white/25 bg-black/40 flex items-center justify-center shrink-0"
+                              aria-label={selected ? 'Deselect transaction' : 'Select transaction'}
+                            >
+                              {selected && <Check className="w-3.5 h-3.5 text-[#8B5CF6]" />}
+                            </button>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-white truncate">{tx.giftName || tx.type}</p>
+                            <p className="text-xs text-zinc-500 capitalize">
+                              {tx.type.replace(/_/g, ' ')} · {formatRelativeTime(tx.createdAt)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span
+                            className={`font-mono font-semibold text-sm tabular-nums ${
+                              tx.direction === 'credit' ? 'text-emerald-400' : 'text-[#8B5CF6]'
+                            }`}
+                          >
+                            {tx.direction === 'credit' ? '+' : '-'}{tx.amount.toLocaleString()} ★
+                          </span>
+                          {!selectMode && (
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'Hide this transaction?',
+                                  description:
+                                    'Removes this entry from your personal Transactions view only. Financial audit logs and your Stars balance remain untouched.',
+                                  confirmLabel: 'Hide Entry',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    setActionBusy(true);
+                                    try {
+                                      await setTransactionHidden(tx.id, true);
+                                      showToast('Transaction removed from your view.', 'success');
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    } finally {
+                                      setActionBusy(false);
+                                    }
+                                  },
+                                })
+                              }
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 disabled:opacity-40"
+                              title="Hide transaction from my history"
+                              aria-label="Hide transaction from my history"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* Send Gift Modal */}
       {selectedGift && (
@@ -731,6 +1451,17 @@ export function StarsGiftsPage() {
           </form>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        loading={actionBusy}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState) void confirmState.onConfirm();
+        }}
+      />
     </div>
   );
 }

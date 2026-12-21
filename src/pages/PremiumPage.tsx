@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Check, Flame, Sparkles } from 'lucide-react';
+import { Check, Flame, Sparkles, Trash2 } from 'lucide-react';
 import { db, OWNER_HANDLE } from '../firebase/config';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { deleteResolvedStatusRequest } from '../services/history';
 import type { StatusRequest } from '../types';
 import { extractErrorMessage } from '../utils/format';
 
@@ -21,6 +23,7 @@ export function PremiumPage() {
   const [req, setReq] = useState<StatusRequest | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     if (!authReady || !profile?.uid) return;
@@ -102,22 +105,35 @@ export function PremiumPage() {
         ) : (
           <>
             {req && (
-              <div className="rounded-xl bg-white/5 border border-white/10 p-4 text-sm space-y-1">
-                <p className="text-zinc-200 font-medium capitalize">
-                  Request status:{' '}
-                  <span
-                    className={
-                      req.status === 'approved'
-                        ? 'text-emerald-400'
-                        : req.status === 'rejected'
-                        ? 'text-[#FF4D4D]'
-                        : 'text-[#8B5CF6]'
-                    }
+              <div className="rounded-xl bg-white/5 border border-white/10 p-4 text-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-zinc-200 font-medium capitalize">
+                    Request status:{' '}
+                    <span
+                      className={
+                        req.status === 'approved'
+                          ? 'text-emerald-400'
+                          : req.status === 'rejected'
+                          ? 'text-[#FF4D4D]'
+                          : 'text-[#8B5CF6]'
+                      }
+                    >
+                      {req.status}
+                    </span>
+                  </p>
+                  {req.reviewNote && <p className="text-xs text-zinc-400">Owner note: {req.reviewNote}</p>}
+                </div>
+                {req.status !== 'pending' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmClear(true)}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 disabled:opacity-40"
                   >
-                    {req.status}
-                  </span>
-                </p>
-                {req.reviewNote && <p className="text-xs text-zinc-400">Owner note: {req.reviewNote}</p>}
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear History
+                  </button>
+                )}
               </div>
             )}
 
@@ -147,6 +163,28 @@ export function PremiumPage() {
           </>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmClear}
+        title="Clear Premium request history?"
+        description="Removes your resolved Premium request record from history. Your active EMBER PREMIUM status is never affected."
+        confirmLabel="Clear History"
+        loading={busy}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={async () => {
+          setConfirmClear(false);
+          if (!profile) return;
+          setBusy(true);
+          try {
+            await deleteResolvedStatusRequest('premium', profile.uid);
+            showToast('Premium request history cleared.', 'success');
+          } catch (err) {
+            showToast(extractErrorMessage(err), 'error');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

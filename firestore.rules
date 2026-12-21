@@ -183,7 +183,7 @@ service cloud.firestore {
 
     function isValidUserGift(data) {
       return data.keys().hasAll(['id', 'giftId', 'giftName', 'imageKey', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'giftId', 'giftName', 'imageKey', 'imageUrl', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'giftId', 'giftName', 'imageKey', 'imageUrl', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'hiddenFromProfile', 'hiddenByRecipient', 'hiddenBySender', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.giftId) &&
         data.giftName is string && data.giftName.size() >= 1 && data.giftName.size() <= 60 &&
@@ -196,12 +196,15 @@ service cloud.firestore {
         data.recipientUsername is string && data.recipientUsername.size() >= 1 && data.recipientUsername.size() <= 30 &&
         data.message is string && data.message.size() <= 200 &&
         data.isAnonymous is bool &&
+        (!('hiddenFromProfile' in data) || data.hiddenFromProfile is bool) &&
+        (!('hiddenByRecipient' in data) || data.hiddenByRecipient is bool) &&
+        (!('hiddenBySender' in data) || data.hiddenBySender is bool) &&
         data.createdAt is timestamp;
     }
 
     function isValidStarTransaction(data) {
       return data.keys().hasAll(['id', 'type', 'userId', 'counterpartyId', 'giftId', 'giftName', 'amount', 'direction', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'type', 'userId', 'counterpartyId', 'giftId', 'giftName', 'amount', 'direction', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'type', 'userId', 'counterpartyId', 'giftId', 'giftName', 'amount', 'direction', 'hiddenByOwner', 'createdAt']) &&
         isValidId(data.id) &&
         data.type in ['demo_grant', 'star_purchase', 'gift_sent', 'gift_received', 'admin_adjust'] &&
         isValidId(data.userId) &&
@@ -210,6 +213,7 @@ service cloud.firestore {
         data.giftName is string && data.giftName.size() <= 60 &&
         data.amount is int && data.amount >= 0 && data.amount <= 10000000 &&
         data.direction in ['credit', 'debit'] &&
+        (!('hiddenByOwner' in data) || data.hiddenByOwner is bool) &&
         data.createdAt is timestamp;
     }
 
@@ -778,6 +782,13 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)) &&
         get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.active == true &&
         incoming().price == get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.price;
+      allow update: if isSignedIn() && isValidId(giftTxId) && isValidUserGift(incoming()) && (
+        (isVerified() && existing().recipientId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromProfile', 'hiddenByRecipient'])) ||
+        (isVerified() && existing().senderId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['hiddenBySender'])) ||
+        isAdmin()
+      );
       allow delete: if isAdmin();
     }
 
@@ -791,7 +802,11 @@ service cloud.firestore {
           (notSuspended() && incoming().type == 'gift_sent' && incoming().userId == request.auth.uid && incoming().direction == 'debit') ||
           (notSuspended() && incoming().type == 'gift_received' && incoming().counterpartyId == request.auth.uid && incoming().direction == 'credit')
         );
-      allow update: if false;
+      allow update: if isVerified() && isValidId(txId) && isValidStarTransaction(incoming()) && (
+        (existing().userId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['hiddenByOwner'])) ||
+        isAdmin()
+      );
       allow delete: if isAdmin();
     }
 
@@ -821,7 +836,11 @@ service cloud.firestore {
         incoming().status in ['approved', 'rejected'] &&
         incoming().reviewedBy == request.auth.uid &&
         incoming().updatedAt == request.time;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (
+        isVerified() &&
+        existing().userId == request.auth.uid &&
+        existing().status in ['approved', 'rejected']
+      );
     }
 
     match /follows/{followId} {
@@ -1247,7 +1266,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['note', 'status', 'reviewedBy', 'reviewNote', 'updatedAt'])
         ) || isAdmin()
       );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isVerified() && isOwner(uid) && existing().status in ['approved', 'rejected']);
     }
 
     match /verificationRequests/{uid} {
@@ -1269,7 +1288,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['note', 'status', 'reviewedBy', 'reviewNote', 'updatedAt'])
         ) || isAdmin()
       );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isVerified() && isOwner(uid) && existing().status in ['approved', 'rejected']);
     }
 
     match /notifications/{notifId} {

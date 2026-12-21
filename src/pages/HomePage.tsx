@@ -39,11 +39,16 @@ export function HomePage({ onNavigate }: HomePageProps) {
       try {
         const [cSnap, gSnap] = await Promise.all([
           getDocs(query(collection(db, 'channels'), where('isPrivate', '==', false), limit(6))),
-          getDocs(query(collection(db, 'userGifts'), orderBy('createdAt', 'desc'), limit(6))),
+          getDocs(query(collection(db, 'userGifts'), orderBy('createdAt', 'desc'), limit(16))),
         ]);
         if (!mounted) return;
         setChannels(cSnap.docs.map((d) => d.data() as ChannelRecord));
-        setRecentGifts(gSnap.docs.map((d) => d.data() as UserGift));
+        setRecentGifts(
+          gSnap.docs
+            .map((d) => d.data() as UserGift)
+            .filter((g) => g.hiddenFromProfile !== true && g.hiddenByRecipient !== true)
+            .slice(0, 6)
+        );
       } catch (err) {
         console.warn('Home load error:', err);
       }

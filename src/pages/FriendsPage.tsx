@@ -13,6 +13,7 @@ import {
   Check,
   MessageCircle,
   Search,
+  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -526,7 +527,37 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
         {tab === 'requests' && (
           <div className="space-y-6">
             <div className="space-y-3">
-              <h2 className="text-sm font-semibold text-zinc-300">Incoming Friend Requests ({incomingReqs.length})</h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-zinc-300">Incoming Friend Requests ({incomingReqs.length})</h2>
+                {incomingReqs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        title: `Clear all ${incomingReqs.length} incoming friend request${incomingReqs.length === 1 ? '' : 's'}?`,
+                        description: 'Declines and removes all pending incoming friend requests.',
+                        confirmLabel: 'Clear Requests',
+                        onConfirm: async () => {
+                          setConfirmState(null);
+                          await runAction(
+                            'clear_in_fr',
+                            async () => {
+                              await Promise.all(
+                                incomingReqs.map((r) => rejectFriendRequest(r.fromUid, uid!))
+                              );
+                            },
+                            'Incoming friend requests cleared.'
+                          );
+                        },
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Clear All
+                  </button>
+                )}
+              </div>
               {incomingReqs.length === 0 ? (
                 <p className="text-xs text-zinc-500 bg-[#0d132b] border border-white/8 rounded-xl p-5">
                   No pending friend requests.
@@ -584,7 +615,37 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             </div>
 
             <div className="space-y-3">
-              <h2 className="text-sm font-semibold text-zinc-300">Private Follow Requests ({pendingFollowReqs.length})</h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-zinc-300">Private Follow Requests ({pendingFollowReqs.length})</h2>
+                {pendingFollowReqs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        title: `Clear all ${pendingFollowReqs.length} follow request${pendingFollowReqs.length === 1 ? '' : 's'}?`,
+                        description: 'Declines and removes all pending follow requests sent to your account.',
+                        confirmLabel: 'Clear Requests',
+                        onConfirm: async () => {
+                          setConfirmState(null);
+                          await runAction(
+                            'clear_in_fl',
+                            async () => {
+                              await Promise.all(
+                                pendingFollowReqs.map((f) => unfollowUser(f.followerId, uid!, false))
+                              );
+                            },
+                            'Pending follow requests cleared.'
+                          );
+                        },
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Clear All
+                  </button>
+                )}
+              </div>
               {pendingFollowReqs.length === 0 ? (
                 <p className="text-xs text-zinc-500 bg-[#0d132b] border border-white/8 rounded-xl p-5">
                   No pending follow requests.
@@ -639,7 +700,35 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
 
             {outgoingReqs.length > 0 && (
               <div className="space-y-3">
-                <h2 className="text-sm font-semibold text-zinc-300">Outgoing Friend Requests ({outgoingReqs.length})</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-zinc-300">Outgoing Friend Requests ({outgoingReqs.length})</h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        title: `Cancel all ${outgoingReqs.length} outgoing friend request${outgoingReqs.length === 1 ? '' : 's'}?`,
+                        description: 'Withdraws all pending friend requests you have sent.',
+                        confirmLabel: 'Cancel All',
+                        onConfirm: async () => {
+                          setConfirmState(null);
+                          await runAction(
+                            'clear_out_fr',
+                            async () => {
+                              await Promise.all(
+                                outgoingReqs.map((r) => cancelFriendRequest(uid!, r.toUid))
+                              );
+                            },
+                            'Outgoing friend requests canceled.'
+                          );
+                        },
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Cancel All
+                  </button>
+                </div>
                 {outgoingReqs.map((r) => {
                   const target = userMap.get(r.toUid);
                   if (!target) return null;
@@ -740,10 +829,40 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
               <p className="text-sm text-zinc-300">No blocked accounts</p>
             </div>
           ) : (
-            blocks
-              .map((b) => userMap.get(b.blockedId))
-              .filter((u): u is UserProfile => Boolean(u))
-              .map((u) => renderUserRow(u))
+            <div className="space-y-3">
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: `Unblock all ${blocks.length} account${blocks.length === 1 ? '' : 's'}?`,
+                      description: 'Removes every account from your blocked list.',
+                      confirmLabel: 'Unblock All',
+                      onConfirm: async () => {
+                        setConfirmState(null);
+                        await runAction(
+                          'clear_blocks',
+                          async () => {
+                            await Promise.all(
+                              blocks.map((b) => unblockUser(uid!, b.blockedId))
+                            );
+                          },
+                          'Blocked list cleared.'
+                        );
+                      },
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Unblock All
+                </button>
+              </div>
+              {blocks
+                .map((b) => userMap.get(b.blockedId))
+                .filter((u): u is UserProfile => Boolean(u))
+                .map((u) => renderUserRow(u))}
+            </div>
           )
         )}
       </div>

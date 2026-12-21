@@ -40,6 +40,7 @@ import {
   toggleChannelPostReaction,
   voteChannelPoll,
 } from '../services/groupsChannels';
+import { clearChannelPosts } from '../services/history';
 import type { ChannelPost, ChannelRecord, ChannelSubscriber } from '../types';
 import { ATTACHMENT_ACCEPT } from '../utils/attachments';
 import { extractErrorMessage, formatRelativeTime, safeUrl } from '../utils/format';
@@ -59,6 +60,7 @@ export function ChannelsPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmClearPosts, setConfirmClearPosts] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
 
   const [newName, setNewName] = useState('');
@@ -271,6 +273,17 @@ export function ChannelsPage() {
                       Subscribe
                     </button>
                   )
+                )}
+                {isAdmin && posts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearPosts(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-xs text-rose-300 inline-flex items-center gap-1"
+                    title="Clear all channel posts"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Clear Posts</span>
+                  </button>
                 )}
                 {activeChannel.creatorId === uid && (
                   <button
@@ -499,6 +512,24 @@ export function ChannelsPage() {
       )}
 
       <ConfirmDialog
+        open={confirmClearPosts}
+        title="Clear all channel posts?"
+        description="Permanently deletes all broadcast posts and their uploaded attachments from this channel. The channel and its subscribers remain intact."
+        confirmLabel="Clear Posts"
+        onCancel={() => setConfirmClearPosts(false)}
+        onConfirm={async () => {
+          setConfirmClearPosts(false);
+          if (!activeChannel) return;
+          try {
+            const count = await clearChannelPosts(activeChannel.id);
+            showToast(`Cleared ${count} post${count === 1 ? '' : 's'}.`, 'success');
+          } catch (err) {
+            showToast(extractErrorMessage(err), 'error');
+          }
+        }}
+      />
+
+      <ConfirmDialog
         open={confirmDelete}
         title="Delete channel?"
         description="This removes the channel and stops future broadcasts."
@@ -507,9 +538,13 @@ export function ChannelsPage() {
         onConfirm={async () => {
           setConfirmDelete(false);
           if (activeChannel) {
-            await deleteChannel(activeChannel.id);
-            setSelectedId(null);
-            showToast('Channel deleted.', 'success');
+            try {
+              await deleteChannel(activeChannel.id);
+              setSelectedId(null);
+              showToast('Channel deleted.', 'success');
+            } catch (err) {
+              showToast(extractErrorMessage(err), 'error');
+            }
           }
         }}
       />

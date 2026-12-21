@@ -92,3 +92,16 @@ export async function deleteNotification(notifId: string) {
     handleFirestoreError(err, OperationType.DELETE, `notifications/${notifId}`);
   }
 }
+
+export async function deleteNotificationsBatch(notifIds: string[]) {
+  if (notifIds.length === 0) return;
+  try {
+    for (let i = 0; i < notifIds.length; i += 400) {
+      const batch = writeBatch(db);
+      notifIds.slice(i, i + 400).forEach((id) => batch.delete(doc(db, 'notifications', id)));
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'notifications');
+  }
+}
