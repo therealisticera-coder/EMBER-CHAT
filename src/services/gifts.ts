@@ -212,6 +212,8 @@ export async function deleteGiftCatalogItem(giftId: string) {
   }
 }
 
+let giftSendInFlight = false;
+
 export async function sendGiftTransaction(params: {
   sender: UserProfile;
   recipient: UserProfile;
@@ -219,18 +221,33 @@ export async function sendGiftTransaction(params: {
   message: string;
   isAnonymous: boolean;
 }) {
+  if (!auth.currentUser || auth.currentUser.uid !== params.sender.uid) {
+    throw new Error('You can only send gifts from your own signed-in account.');
+  }
+  if (giftSendInFlight) {
+    throw new Error('A gift is already being sent. Please wait a moment.');
+  }
+
   const giftTxId = randomId('gift');
   const debitTxId = randomId('txd');
   const creditTxId = randomId('txc');
   const note = params.message.trim().slice(0, 200);
 
+  giftSendInFlight = true;
   try {
     const result = await runTransaction(db, async (tx) => {
+      const senderUserRef = doc(db, 'users', params.sender.uid);
+      const recipientUserRef = doc(db, 'users', params.recipient.uid);
       const senderWalletRef = doc(db, 'wallets', params.sender.uid);
-      const recipientWalletRef = doc(db, 'wallets', params.recipient.uid);
       const catalogRef = doc(db, 'giftsCatalog', params.gift.id);
 
-      const catalogSnap = await tx.get(catalogRef);
+      const [catalogSnap, senderUserSnap, recipientUserSnap, senderWalletSnap] = await Promise.all([
+        tx.get(catalogRef),
+        tx.get(senderUserRef),
+        tx.get(recipientUserRef),
+        tx.get(senderWalletRef),
+      ]);
+
       if (!catalogSnap.exists()) {
         throw new Error('This gift is no longer available in the catalog.');
       }
@@ -238,45 +255,54 @@ export async function sendGiftTransaction(params: {
       if (catalogData.active === false) {
         throw new Error('This gift is currently disabled and cannot be purchased.');
       }
-      const catalogPrice = Number(catalogData.price);
-      if (!Number.isFinite(catalogPrice) || catalogPrice <= 0) {
+      const catalogPrice = Math.floor(Number(catalogData.price));
+      if (!Number.isFinite(catalogPrice) || catalogPrice <= 0 || catalogPrice > 1000000) {
         throw new Error('Invalid gift price configured in database.');
       }
-      if (catalogData.isPremiumOnly && !params.sender.isPremium) {
+
+      if (!senderUserSnap.exists()) {
+        throw new Error('Your profile record could not be found.');
+      }
+      const senderData = senderUserSnap.data();
+      if (senderData.isSuspended === true) {
+        throw new Error('Suspended accounts cannot send gifts.');
+      }
+      if (catalogData.isPremiumOnly && senderData.isPremium !== true) {
         throw new Error('This exclusive collectible requires EMBER PREMIUM.');
       }
 
-      const senderWalletSnap = await tx.get(senderWalletRef);
+      if (!recipientUserSnap.exists()) {
+        throw new Error('The selected recipient account could not be found.');
+      }
+      const recipientData = recipientUserSnap.data();
+      if (recipientData.isSuspended === true) {
+        throw new Error('You cannot send a gift to a suspended account.');
+      }
+
       if (!senderWalletSnap.exists()) {
         throw new Error('Your Stars wallet is not ready yet.');
       }
-      const currentBalance = Number(senderWalletSnap.data().starsBalance);
-      const currentSent = Number(senderWalletSnap.data().totalSent || 0);
+      const currentBalance = Math.floor(Number(senderWalletSnap.data().starsBalance || 0));
+      const currentSent = Math.floor(Number(senderWalletSnap.data().totalSent || 0));
       if (currentBalance < catalogPrice) {
         throw new Error(`Insufficient Stars balance. You need ${catalogPrice.toLocaleString()} Stars.`);
       }
 
-      const recipientWalletSnap = await tx.get(recipientWalletRef);
-      const liveName = String(catalogData.name);
-      const liveImageKey = String(catalogData.imageKey);
-      const liveImageUrl = String(catalogData.imageUrl || '');
+      const liveName = String(catalogData.name || params.gift.name).slice(0, 60);
+      const liveImageKey = String(catalogData.imageKey || params.gift.imageKey).slice(0, 64);
+      const liveImageUrl = safeUrl(String(catalogData.imageUrl || ''));
+      const liveSenderUsername = String(senderData.username || params.sender.username || 'user').slice(0, 30);
+      const liveSenderDisplayName = String(senderData.displayName || params.sender.displayName || 'Member').slice(0, 60);
+      const liveRecipientUsername = String(recipientData.username || params.recipient.username || 'user').slice(0, 30);
 
-      // Debit sender wallet strictly by live Firestore catalog price
+      // Debit sender wallet strictly by live Firestore catalog price (never read/write another user's private wallet)
       tx.update(senderWalletRef, {
         starsBalance: currentBalance - catalogPrice,
         totalSent: currentSent + catalogPrice,
         updatedAt: serverTimestamp(),
       });
 
-      // Increment recipient received counter without altering balance
-      if (recipientWalletSnap.exists()) {
-        tx.update(recipientWalletRef, {
-          totalReceived: Number(recipientWalletSnap.data().totalReceived || 0) + 1,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      // Create received gift record for profile showcase & leaderboard
+      // Create received gift record for profile showcase, gift history & leaderboard
       tx.set(doc(db, 'userGifts', giftTxId), {
         id: giftTxId,
         giftId: params.gift.id,
@@ -285,9 +311,9 @@ export async function sendGiftTransaction(params: {
         imageUrl: liveImageUrl,
         price: catalogPrice,
         senderId: params.sender.uid,
-        senderUsername: params.isAnonymous ? 'Anonymous' : params.sender.username,
+        senderUsername: params.isAnonymous ? 'Anonymous' : liveSenderUsername,
         recipientId: params.recipient.uid,
-        recipientUsername: params.recipient.username,
+        recipientUsername: liveRecipientUsername,
         message: note,
         isAnonymous: params.isAnonymous,
         createdAt: serverTimestamp(),
@@ -320,25 +346,32 @@ export async function sendGiftTransaction(params: {
       });
 
       // Increment recipient public gift counter
-      tx.update(doc(db, 'users', params.recipient.uid), {
+      tx.update(recipientUserRef, {
         giftsReceivedCount: increment(1),
         updatedAt: serverTimestamp(),
       });
 
-      return { liveName, liveImageKey, liveImageUrl, catalogPrice };
+      return {
+        liveName,
+        liveImageKey,
+        liveImageUrl,
+        catalogPrice,
+        liveSenderUsername,
+        liveSenderDisplayName,
+      };
     });
 
     // Notify recipient & drop gift bubble into DM
     await createNotification({
       recipientId: params.recipient.uid,
       actorId: params.sender.uid,
-      actorName: params.isAnonymous ? 'Secret Admirer' : params.sender.displayName,
-      actorUsername: params.isAnonymous ? 'anonymous' : params.sender.username,
+      actorName: params.isAnonymous ? 'Secret Admirer' : result.liveSenderDisplayName,
+      actorUsername: params.isAnonymous ? 'anonymous' : result.liveSenderUsername,
       type: 'gift_received',
       title: `Gift Received: ${result.liveName}`,
       body: params.isAnonymous
         ? `Someone sent you ${result.liveName}!`
-        : `@${params.sender.username} sent you ${result.liveName}${note ? ` — "${note}"` : ''}`,
+        : `@${result.liveSenderUsername} sent you ${result.liveName}${note ? ` — "${note}"` : ''}`,
       targetPath: 'profile',
     });
 
@@ -370,11 +403,19 @@ export async function sendGiftTransaction(params: {
         err.message.includes('catalog') ||
         err.message.includes('disabled') ||
         err.message.includes('no longer available') ||
-        err.message.includes('PREMIUM'))
+        err.message.includes('PREMIUM') ||
+        err.message.includes('not ready') ||
+        err.message.includes('could not be found') ||
+        err.message.includes('suspended') ||
+        err.message.includes('Invalid gift price') ||
+        err.message.includes('own signed-in account') ||
+        err.message.includes('already being sent'))
     ) {
       throw err;
     }
     handleFirestoreError(err, OperationType.WRITE, 'userGifts');
+  } finally {
+    giftSendInFlight = false;
   }
 }
 

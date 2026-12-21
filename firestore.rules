@@ -767,14 +767,6 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['starsBalance', 'totalSent', 'updatedAt'])
         ) ||
-        (notSuspended() &&
-          incoming().uid == existing().uid &&
-          incoming().starsBalance == existing().starsBalance &&
-          incoming().totalSent == existing().totalSent &&
-          incoming().totalReceived == existing().totalReceived + 1 &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['totalReceived', 'updatedAt'])
-        ) ||
         isAdmin()
       );
       allow delete: if isAdmin();
@@ -798,9 +790,13 @@ service cloud.firestore {
         incoming().id == giftTxId &&
         incoming().senderId == request.auth.uid &&
         incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(incoming().recipientId)) &&
+        get(/databases/$(database)/documents/users/$(incoming().recipientId)).data.isSuspended != true &&
         exists(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)) &&
         get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.active == true &&
-        incoming().price == get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.price;
+        incoming().price == get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.price &&
+        (get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.isPremiumOnly != true ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isPremium == true);
       allow update: if isSignedIn() && isValidId(giftTxId) && isValidUserGift(incoming()) && (
         (isVerified() && existing().recipientId == request.auth.uid &&
           incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromProfile', 'hiddenByRecipient'])) ||
@@ -818,8 +814,22 @@ service cloud.firestore {
         incoming().id == txId &&
         incoming().createdAt == request.time && (
           isAdmin() ||
-          (notSuspended() && incoming().type == 'gift_sent' && incoming().userId == request.auth.uid && incoming().direction == 'debit') ||
-          (notSuspended() && incoming().type == 'gift_received' && incoming().counterpartyId == request.auth.uid && incoming().direction == 'credit')
+          (notSuspended() &&
+            incoming().type == 'gift_sent' &&
+            incoming().userId == request.auth.uid &&
+            incoming().direction == 'debit' &&
+            isValidId(incoming().giftId) &&
+            exists(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)) &&
+            incoming().amount == get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.price &&
+            exists(/databases/$(database)/documents/users/$(incoming().counterpartyId))) ||
+          (notSuspended() &&
+            incoming().type == 'gift_received' &&
+            incoming().counterpartyId == request.auth.uid &&
+            incoming().direction == 'credit' &&
+            isValidId(incoming().giftId) &&
+            exists(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)) &&
+            incoming().amount == get(/databases/$(database)/documents/giftsCatalog/$(incoming().giftId)).data.price &&
+            exists(/databases/$(database)/documents/users/$(incoming().userId)))
         );
       allow update: if isVerified() && isValidId(txId) && isValidStarTransaction(incoming()) && (
         (existing().userId == request.auth.uid &&
