@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   BadgeCheck,
@@ -723,7 +724,7 @@ export function AdminDashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Shield className="w-6 h-6 text-[#FF6A00]" />
+            <Shield className="w-6 h-6 text-[#8B5CF6]" />
             Owner Admin Console
           </h1>
           <p className="text-sm text-zinc-400">
@@ -740,14 +741,14 @@ export function AdminDashboardPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
+      <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl overflow-x-auto">
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
             className={`px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-              tab === t.id ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+              tab === t.id ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
             }`}
           >
             {t.label}
@@ -756,7 +757,7 @@ export function AdminDashboardPage() {
       </div>
 
       {loading ? (
-        <div className="h-40 rounded-2xl bg-[#111111] border border-white/8 animate-pulse" />
+        <div className="h-40 rounded-2xl bg-[#0d132b] border border-white/8 animate-pulse" />
       ) : (
         <>
           {/* OVERVIEW */}
@@ -771,7 +772,7 @@ export function AdminDashboardPage() {
                   { label: 'Pending Verified', val: verReqs.filter((r) => r.status === 'pending').length },
                   { label: 'Open Reports', val: reports.filter((r) => r.status === 'open').length },
                 ].map((kpi) => (
-                  <div key={kpi.label} className="bg-[#111111] border border-white/8 rounded-2xl p-5">
+                  <div key={kpi.label} className="bg-[#0d132b] border border-white/8 rounded-2xl p-5">
                     <p className="text-xs text-zinc-500">{kpi.label}</p>
                     <p className="text-3xl font-bold text-white font-mono tabular-nums mt-1">{kpi.val}</p>
                   </div>
@@ -779,7 +780,7 @@ export function AdminDashboardPage() {
               </div>
 
               {catalog.length === 0 && (
-                <div className="bg-[#1a110c] border border-[#FF6A00]/35 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="bg-[#1a110c] border border-[#8B5CF6]/35 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <p className="text-sm font-semibold text-white">Gift Catalog Not Published</p>
                     <p className="text-xs text-zinc-300">
@@ -818,27 +819,61 @@ export function AdminDashboardPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search username, display name, or UID..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
                   />
                 </div>
-                <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
-                  {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl overflow-x-auto">
+                    {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setStarReqFilter(st)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize whitespace-nowrap ${
+                          starReqFilter === st ? 'ember-gradient text-white' : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    ))}
+                  </div>
+                  {starReqs.some((r) => r.status !== 'pending') && (
                     <button
-                      key={st}
                       type="button"
-                      onClick={() => setStarReqFilter(st)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize whitespace-nowrap ${
-                        starReqFilter === st ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
-                      }`}
+                      onClick={() => {
+                        const resolved = starReqs.filter((r) => r.status !== 'pending');
+                        setConfirmState({
+                          title: `Clear ${resolved.length} resolved Star request${resolved.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Removes approved and rejected Star request history records. Pending requests, user wallets, and credited balances remain untouched.',
+                          confirmLabel: 'Clear History',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            try {
+                              const batch = writeBatch(db);
+                              resolved.slice(0, 400).forEach((r) =>
+                                batch.delete(doc(db, 'starPurchaseRequests', r.id))
+                              );
+                              await batch.commit();
+                              showToast(`Cleared ${resolved.length} historical Star request record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            }
+                          },
+                        });
+                      }}
+                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      {st}
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
 
               {filteredStarReqs.length === 0 ? (
-                <p className="text-sm text-zinc-400 bg-[#111111] border border-white/8 rounded-2xl p-8 text-center">
+                <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
                   No matching Star purchase requests.
                 </p>
               ) : (
@@ -854,7 +889,7 @@ export function AdminDashboardPage() {
                     return (
                       <div
                         key={req.id}
-                        className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-4"
+                        className="bg-[#0d132b] border border-white/8 rounded-2xl p-5 space-y-4"
                       >
                         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
                           <div className="flex items-start gap-3 min-w-0">
@@ -888,7 +923,7 @@ export function AdminDashboardPage() {
 
                           <div className="text-left md:text-right shrink-0">
                             <p className="text-xs text-zinc-500">Requested Amount</p>
-                            <p className="text-xl font-bold text-[#FF6A00] font-mono tabular-nums">
+                            <p className="text-xl font-bold text-yellow-400 font-mono tabular-nums">
                               {req.requestedAmount.toLocaleString()} ★
                             </p>
                             {req.status === 'approved' && (
@@ -900,7 +935,7 @@ export function AdminDashboardPage() {
                         </div>
 
                         {req.note && (
-                          <div className="bg-[#0a0a0a] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
+                          <div className="bg-[#080d1e] border border-white/8 rounded-xl p-3 text-xs text-zinc-300">
                             <span className="text-zinc-500 block mb-0.5">User Message / Payment Note:</span>
                             {req.note}
                           </div>
@@ -914,7 +949,7 @@ export function AdminDashboardPage() {
                                 onClick={() => setPreviewProof({ url: proof, title: `Payment Proof — @${req.username}` })}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/12 text-xs text-white"
                               >
-                                <Eye className="w-3.5 h-3.5 text-[#FF6A00]" />
+                                <Eye className="w-3.5 h-3.5 text-[#8B5CF6]" />
                                 Preview Screenshot
                               </button>
                             )}
@@ -922,7 +957,7 @@ export function AdminDashboardPage() {
                               href={proof}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#FF6A00]"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-[#8B5CF6]"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
                               {req.proofFileName || 'Open Proof File'}
@@ -944,7 +979,7 @@ export function AdminDashboardPage() {
                                 onChange={(e) =>
                                   setCreditInputs((prev) => ({ ...prev, [req.id]: e.target.value }))
                                 }
-                                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                                className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white font-mono tabular-nums"
                               />
                             </div>
                             <div className="space-y-1">
@@ -959,7 +994,7 @@ export function AdminDashboardPage() {
                                   setReviewNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
                                 }
                                 placeholder="Reason or confirmation note..."
-                                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                                className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-xs text-white"
                               />
                             </div>
                             <div className="flex items-center gap-2">
@@ -1036,11 +1071,39 @@ export function AdminDashboardPage() {
                             </div>
                           </div>
                         ) : (
-                          req.reviewNote && (
-                            <p className="text-xs text-zinc-400 pt-2 border-t border-white/8">
-                              Review note: <span className="text-zinc-200">{req.reviewNote}</span>
+                          <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/8 flex-wrap">
+                            <p className="text-xs text-zinc-400">
+                              {req.reviewNote ? (
+                                <>Review note: <span className="text-zinc-200">{req.reviewNote}</span></>
+                              ) : (
+                                <>Request ID: <span className="font-mono text-zinc-500">{req.id}</span></>
+                              )}
                             </p>
-                          )
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'Delete Star request record?',
+                                  description: `Delete this ${req.status} request record from @${req.username}. Wallet balances are NOT modified.`,
+                                  confirmLabel: 'Delete',
+                                  onConfirm: async () => {
+                                    setConfirmState(null);
+                                    try {
+                                      await deleteDoc(doc(db, 'starPurchaseRequests', req.id));
+                                      showToast('Star request record deleted.', 'success');
+                                      void loadAll();
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    }
+                                  },
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -1065,7 +1128,7 @@ export function AdminDashboardPage() {
               <div className="space-y-6">
                 <div className="grid lg:grid-cols-[1fr_1.1fr] gap-5">
                   {/* Search & Select User */}
-                  <div className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-4">
+                  <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-5 space-y-4">
                     <div>
                       <h2 className="text-base font-semibold text-white">Select User</h2>
                       <p className="text-xs text-zinc-400">
@@ -1080,7 +1143,7 @@ export function AdminDashboardPage() {
                         value={starsSearch}
                         onChange={(e) => setStarsSearch(e.target.value)}
                         placeholder="Search username, display name, or UID..."
-                        className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
                       />
                     </div>
 
@@ -1102,8 +1165,8 @@ export function AdminDashboardPage() {
                               }}
                               className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
                                 isSelected
-                                  ? 'bg-[#FF6A00]/12 border-[#FF6A00]/60'
-                                  : 'bg-[#0a0a0a] border-white/8 hover:border-white/20'
+                                  ? 'bg-[#8B5CF6]/12 border-[#8B5CF6]/60'
+                                  : 'bg-[#080d1e] border-white/8 hover:border-white/20'
                               }`}
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
@@ -1113,7 +1176,7 @@ export function AdminDashboardPage() {
                                   <p className="text-[11px] text-zinc-500 truncate">@{u.username}</p>
                                 </div>
                               </div>
-                              <span className="font-mono text-xs font-semibold text-[#FF6A00] tabular-nums shrink-0">
+                              <span className="font-mono text-xs font-semibold text-[#8B5CF6] tabular-nums shrink-0">
                                 {bal.toLocaleString()} ★
                               </span>
                             </button>
@@ -1124,7 +1187,7 @@ export function AdminDashboardPage() {
                   </div>
 
                   {/* Increase / Decrease Control Panel */}
-                  <div className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-5">
+                  <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-5 space-y-5">
                     <div>
                       <h2 className="text-base font-semibold text-white">Adjust Stars Balance</h2>
                       <p className="text-xs text-zinc-400">
@@ -1133,7 +1196,7 @@ export function AdminDashboardPage() {
                     </div>
 
                     {!selectedStarsUser ? (
-                      <div className="rounded-xl bg-[#0a0a0a] border border-dashed border-white/15 p-8 text-center space-y-2">
+                      <div className="rounded-xl bg-[#080d1e] border border-dashed border-white/15 p-8 text-center space-y-2">
                         <Star className="w-7 h-7 text-zinc-600 mx-auto" />
                         <p className="text-sm text-zinc-300">Select a user on the left</p>
                         <p className="text-xs text-zinc-500">
@@ -1142,7 +1205,7 @@ export function AdminDashboardPage() {
                       </div>
                     ) : (
                       <div className="space-y-4">
-                        <div className="p-4 rounded-xl bg-[#0a0a0a] border border-white/10 flex items-center justify-between gap-4">
+                        <div className="p-4 rounded-xl bg-[#080d1e] border border-white/10 flex items-center justify-between gap-4">
                           <div className="flex items-center gap-3 min-w-0">
                             <Avatar src={selectedStarsUser.photoURL} name={selectedStarsUser.displayName} size="md" />
                             <div className="min-w-0">
@@ -1156,14 +1219,14 @@ export function AdminDashboardPage() {
                           </div>
                           <div className="text-right shrink-0">
                             <p className="text-[11px] text-zinc-500">Current Balance</p>
-                            <p className="text-xl font-bold text-[#FF6A00] font-mono tabular-nums">
+                            <p className="text-xl font-bold text-[#8B5CF6] font-mono tabular-nums">
                               {currentBal.toLocaleString()} ★
                             </p>
                           </div>
                         </div>
 
                         {/* Action Toggle */}
-                        <div className="grid grid-cols-2 gap-2 p-1 bg-[#0a0a0a] border border-white/10 rounded-xl">
+                        <div className="grid grid-cols-2 gap-2 p-1 bg-[#080d1e] border border-white/10 rounded-xl">
                           <button
                             type="button"
                             onClick={() => setStarsAction('increase')}
@@ -1204,7 +1267,7 @@ export function AdminDashboardPage() {
                               value={starsAmountInput}
                               onChange={(e) => setStarsAmountInput(e.target.value)}
                               placeholder="e.g. 500"
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white font-mono tabular-nums"
                             />
                           </div>
                           <div className="space-y-1">
@@ -1220,7 +1283,7 @@ export function AdminDashboardPage() {
                               placeholder={
                                 starsAction === 'increase' ? 'Bonus, refund, correction...' : 'Chargeback, reversal, correction...'
                               }
-                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
                             />
                           </div>
                         </div>
@@ -1231,7 +1294,7 @@ export function AdminDashboardPage() {
                             className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 text-xs ${
                               wouldGoNegative
                                 ? 'bg-[#FF3030]/10 border-[#FF3030]/35 text-[#FF8A8A]'
-                                : 'bg-[#0a0a0a] border-white/10 text-zinc-300'
+                                : 'bg-[#080d1e] border-white/10 text-zinc-300'
                             }`}
                           >
                             <span>
@@ -1242,7 +1305,7 @@ export function AdminDashboardPage() {
                             {!wouldGoNegative && (
                               <span className="font-mono font-semibold tabular-nums shrink-0">
                                 {currentBal.toLocaleString()} ★ →{' '}
-                                <span className={starsAction === 'increase' ? 'text-emerald-400' : 'text-[#FF6A00]'}>
+                                <span className={starsAction === 'increase' ? 'text-emerald-400' : 'text-[#8B5CF6]'}>
                                   {nextBal.toLocaleString()} ★
                                 </span>
                               </span>
@@ -1305,7 +1368,7 @@ export function AdminDashboardPage() {
                       Admin Stars Adjustment History ({adminAdjustHistory.length})
                     </h3>
                   </div>
-                  <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+                  <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
                     {adminAdjustHistory.length === 0 ? (
                       <p className="p-8 text-center text-sm text-zinc-400">
                         No manual Stars adjustments recorded yet.
@@ -1379,7 +1442,7 @@ export function AdminDashboardPage() {
                     }}
                     className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-white inline-flex items-center gap-1.5"
                   >
-                    <Gift className="w-4 h-4 text-[#FF6A00]" />
+                    <Gift className="w-4 h-4 text-[#8B5CF6]" />
                     Sync Official 12-Gift Catalog
                   </button>
                 </div>
@@ -1392,13 +1455,13 @@ export function AdminDashboardPage() {
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       placeholder="Search gifts..."
-                      className="pl-8 pr-3 py-1.5 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                      className="pl-8 pr-3 py-1.5 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
                     />
                   </div>
                   <select
                     value={giftCategoryFilter}
                     onChange={(e) => setGiftCategoryFilter(e.target.value as 'all' | GiftCategory)}
-                    className="px-3 py-1.5 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                    className="px-3 py-1.5 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
                   >
                     {(['all', 'classic', 'luxury', 'chill_flames', 'exclusive'] as const).map((cat) => (
                       <option key={cat} value={cat}>{CATEGORY_LABELS[cat]}</option>
@@ -1408,7 +1471,7 @@ export function AdminDashboardPage() {
               </div>
 
               {filteredCatalog.length === 0 ? (
-                <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+                <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-10 text-center space-y-2">
                   <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
                   <p className="text-sm text-zinc-300">No gifts found in database catalog.</p>
                 </div>
@@ -1417,11 +1480,11 @@ export function AdminDashboardPage() {
                   {filteredCatalog.map((g) => (
                     <div
                       key={g.id}
-                      className={`bg-[#111111] border rounded-2xl overflow-hidden flex flex-col ${
+                      className={`bg-[#0d132b] border rounded-2xl overflow-hidden flex flex-col ${
                         g.active === false ? 'border-white/5 opacity-70' : 'border-white/10'
                       }`}
                     >
-                      <div className="aspect-[4/3] relative bg-[#0a0a0a]">
+                      <div className="aspect-[4/3] relative bg-[#080d1e]">
                         <GiftVisual
                           imageKey={g.imageKey}
                           imageUrl={g.imageUrl}
@@ -1449,7 +1512,7 @@ export function AdminDashboardPage() {
                               {g.isPremiumOnly ? ' · Premium' : ''}
                             </p>
                           </div>
-                          <span className="font-mono text-sm text-[#FF6A00] font-bold tabular-nums shrink-0">
+                          <span className="font-mono text-sm text-[#8B5CF6] font-bold tabular-nums shrink-0">
                             {g.price.toLocaleString()} ★
                           </span>
                         </div>
@@ -1523,7 +1586,7 @@ export function AdminDashboardPage() {
           {/* USER ACCESS MANAGEMENT (Remove / Restore from Website) */}
           {tab === 'access' && (
             <div className="space-y-4">
-              <div className="bg-[#111111] border border-white/8 rounded-2xl p-4 text-xs text-zinc-400 leading-relaxed">
+              <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 text-xs text-zinc-400 leading-relaxed">
                 <strong className="text-white">Remove from Website</strong> suspends an account, hides it from discovery/search/New Chat/Forward, and blocks protected database actions without deleting their profile or history. You can restore removed accounts at any time. Permanent account deletion is handled separately from user Settings. Full authentication session revocation runs via Cloud Functions on the Firebase Blaze plan.
               </div>
 
@@ -1535,17 +1598,17 @@ export function AdminDashboardPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search username, display name, or UID..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
                   />
                 </div>
-                <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl">
+                <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl">
                   {(['all', 'active', 'removed'] as const).map((f) => (
                     <button
                       key={f}
                       type="button"
                       onClick={() => setAccessFilter(f)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize ${
-                        accessFilter === f ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+                        accessFilter === f ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
                       }`}
                     >
                       {f}
@@ -1560,7 +1623,7 @@ export function AdminDashboardPage() {
                   return (
                     <div
                       key={u.uid}
-                      className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <Avatar src={u.photoURL} name={u.displayName} size="md" />
@@ -1642,7 +1705,7 @@ export function AdminDashboardPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search users..."
-                  className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                  className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
                 />
               </div>
               <div className="space-y-2">
@@ -1653,7 +1716,7 @@ export function AdminDashboardPage() {
                   return (
                   <div
                     key={u.uid}
-                    className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <Avatar
@@ -1671,7 +1734,7 @@ export function AdminDashboardPage() {
                         </div>
                         <p className="text-xs text-zinc-500">
                           @{u.username} ·{' '}
-                          <span className="font-mono text-[#FF6A00] tabular-nums">
+                          <span className="font-mono text-[#8B5CF6] tabular-nums">
                             {Math.max(0, Math.floor(Number(walletsMap[u.uid]?.starsBalance || 0))).toLocaleString()} ★
                           </span>
                           {statusLabel && ` · ${statusLabel}`}
@@ -1683,7 +1746,7 @@ export function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={() => void toggleUserField(u, 'isPremium')}
-                        className="px-3 py-1.5 rounded-lg bg-[#FF6A00]/15 text-[#FF6A00] text-xs font-medium inline-flex items-center gap-1"
+                        className="px-3 py-1.5 rounded-lg bg-[#8B5CF6]/15 text-[#8B5CF6] text-xs font-medium inline-flex items-center gap-1"
                       >
                         <Flame className="w-3.5 h-3.5" />
                         {u.isPremium ? 'Revoke Premium' : 'Grant Premium'}
@@ -1701,7 +1764,7 @@ export function AdminDashboardPage() {
                         onClick={() => requestQuickStarsGrant(u, 1000)}
                         className="px-3 py-1.5 rounded-lg bg-white/8 text-zinc-200 text-xs font-medium inline-flex items-center gap-1"
                       >
-                        <Star className="w-3.5 h-3.5 text-[#FF6A00]" />
+                        <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
                         +1,000 Stars
                       </button>
                       <button
@@ -1727,111 +1790,236 @@ export function AdminDashboardPage() {
           )}
 
           {/* PREMIUM & VERIFIED */}
-          {(tab === 'premium' || tab === 'verified') && (
-            <div className="space-y-3">
-              {(tab === 'premium' ? premReqs : verReqs).length === 0 ? (
-                <p className="text-sm text-zinc-400 bg-[#111111] border border-white/8 rounded-2xl p-8 text-center">
-                  No {tab} requests yet.
-                </p>
-              ) : (
-                (tab === 'premium' ? premReqs : verReqs).map((r) => (
-                  <div
-                    key={r.uid}
-                    className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-white">
-                        {r.displayName} <span className="text-zinc-500 font-normal">@{r.username}</span>
-                      </p>
-                      <p className="text-xs text-zinc-400 mt-0.5">{r.note || 'No note provided.'}</p>
-                      <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {r.status}</p>
-                    </div>
-                    {r.status === 'pending' && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void reviewStatusRequest(tab, r, 'approved')}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void reviewStatusRequest(tab, r, 'rejected')}
-                          className="px-3 py-1.5 rounded-lg bg-[#FF3030] text-white text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          <X className="w-3.5 h-3.5" /> Reject
-                        </button>
-                      </div>
-                    )}
+          {(tab === 'premium' || tab === 'verified') && (() => {
+            const list = tab === 'premium' ? premReqs : verReqs;
+            const colName = tab === 'premium' ? 'premiumRequests' : 'verificationRequests';
+            const resolved = list.filter((r) => r.status !== 'pending');
+            return (
+              <div className="space-y-3">
+                {resolved.length > 0 && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Clear ${resolved.length} resolved ${tab} request${resolved.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Deletes only approved and rejected request records. Active pending requests and user Premium/Verified badges are preserved.',
+                          confirmLabel: 'Clear History',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            try {
+                              const batch = writeBatch(db);
+                              resolved.slice(0, 400).forEach((r) =>
+                                batch.delete(doc(db, colName, r.uid))
+                              );
+                              await batch.commit();
+                              showToast(`Cleared ${resolved.length} ${tab} request history record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
+                    </button>
                   </div>
-                ))
-              )}
-            </div>
-          )}
+                )}
+                {list.length === 0 ? (
+                  <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
+                    No {tab} requests yet.
+                  </p>
+                ) : (
+                  list.map((r) => (
+                    <div
+                      key={r.uid}
+                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-white">
+                          {r.displayName} <span className="text-zinc-500 font-normal">@{r.username}</span>
+                        </p>
+                        <p className="text-xs text-zinc-400 mt-0.5">{r.note || 'No note provided.'}</p>
+                        <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {r.status}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        {r.status === 'pending' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void reviewStatusRequest(tab, r, 'approved')}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void reviewStatusRequest(tab, r, 'rejected')}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <X className="w-3.5 h-3.5" /> Reject
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmState({
+                                title: `Delete ${tab} request record?`,
+                                description: `Removes this ${r.status} record for @${r.username}. The user's active ${tab === 'premium' ? 'Premium' : 'Verified'} status is preserved.`,
+                                confirmLabel: 'Delete',
+                                onConfirm: async () => {
+                                  setConfirmState(null);
+                                  try {
+                                    await deleteDoc(doc(db, colName, r.uid));
+                                    showToast(`${tab} history record deleted.`, 'success');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                },
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })()}
 
           {/* REPORTS */}
-          {tab === 'reports' && (
-            <div className="space-y-3">
-              {reports.length === 0 ? (
-                <p className="text-sm text-zinc-400 bg-[#111111] border border-white/8 rounded-2xl p-8 text-center">
-                  No abuse reports submitted.
-                </p>
-              ) : (
-                reports.map((rep) => (
-                  <div
-                    key={rep.id}
-                    className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-white">
-                        @{rep.reporterUsername} reported @{rep.targetUsername}
-                      </p>
-                      <p className="text-xs text-[#FF6A00]">{rep.reason}</p>
-                      <p className="text-xs text-zinc-400 mt-1">{rep.details}</p>
-                      <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {rep.status}</p>
-                    </div>
-                    {rep.status === 'open' && (
-                      <div className="flex gap-2 shrink-0">
+          {tab === 'reports' && (() => {
+            const resolvedReports = reports.filter((rep) => rep.status !== 'open');
+            return (
+              <div className="space-y-3">
+                {resolvedReports.length > 0 && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Clear ${resolvedReports.length} resolved report${resolvedReports.length === 1 ? '' : 's'}?`,
+                          description:
+                            'Deletes resolved and dismissed reports from history. Open reports remain visible for review.',
+                          confirmLabel: 'Clear History',
+                          onConfirm: async () => {
+                            setConfirmState(null);
+                            try {
+                              const batch = writeBatch(db);
+                              resolvedReports.slice(0, 400).forEach((rep) =>
+                                batch.delete(doc(db, 'reports', rep.id))
+                              );
+                              await batch.commit();
+                              showToast(`Cleared ${resolvedReports.length} report history record(s).`, 'success');
+                              void loadAll();
+                            } catch (err) {
+                              showToast(extractErrorMessage(err), 'error');
+                            }
+                          },
+                        })
+                      }
+                      className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear History
+                    </button>
+                  </div>
+                )}
+                {reports.length === 0 ? (
+                  <p className="text-sm text-zinc-400 bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center">
+                    No abuse reports submitted.
+                  </p>
+                ) : (
+                  reports.map((rep) => (
+                    <div
+                      key={rep.id}
+                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-white">
+                          @{rep.reporterUsername} reported @{rep.targetUsername}
+                        </p>
+                        <p className="text-xs text-purple-300">{rep.reason}</p>
+                        <p className="text-xs text-zinc-400 mt-1">{rep.details}</p>
+                        <p className="text-[11px] text-zinc-500 capitalize mt-1">Status: {rep.status}</p>
+                      </div>
+                      <div className="flex gap-2 shrink-0 flex-wrap">
+                        {rep.status === 'open' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await updateDoc(doc(db, 'reports', rep.id), {
+                                  status: 'resolved',
+                                  updatedAt: serverTimestamp(),
+                                });
+                                void loadAll();
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                            >
+                              Resolve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await updateDoc(doc(db, 'reports', rep.id), {
+                                  status: 'dismissed',
+                                  updatedAt: serverTimestamp(),
+                                });
+                                void loadAll();
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-medium"
+                            >
+                              Dismiss
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
-                          onClick={async () => {
-                            await updateDoc(doc(db, 'reports', rep.id), {
-                              status: 'resolved',
-                              updatedAt: serverTimestamp(),
-                            });
-                            void loadAll();
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                          onClick={() =>
+                            setConfirmState({
+                              title: 'Delete report record?',
+                              description: `Permanently delete this report filed by @${rep.reporterUsername} against @${rep.targetUsername}.`,
+                              confirmLabel: 'Delete',
+                              onConfirm: async () => {
+                                setConfirmState(null);
+                                try {
+                                  await deleteDoc(doc(db, 'reports', rep.id));
+                                  showToast('Report deleted.', 'success');
+                                  void loadAll();
+                                } catch (err) {
+                                  showToast(extractErrorMessage(err), 'error');
+                                }
+                              },
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs inline-flex items-center gap-1"
                         >
-                          Resolve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await updateDoc(doc(db, 'reports', rep.id), {
-                              status: 'dismissed',
-                              updatedAt: serverTimestamp(),
-                            });
-                            void loadAll();
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-medium"
-                        >
-                          Dismiss
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
                         </button>
                       </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })()}
 
           {/* GROUPS */}
           {tab === 'groups' && (
             <div className="space-y-2">
               {groups.map((g) => (
-                <div key={g.id} className="bg-[#111111] border border-white/8 rounded-xl p-4 flex items-center justify-between">
+                <div key={g.id} className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between">
                   <div>
                     <p className="text-sm font-semibold text-white">{g.name}</p>
                     <p className="text-xs text-zinc-500">{g.memberCount} members</p>
@@ -1857,7 +2045,7 @@ export function AdminDashboardPage() {
           {tab === 'channels' && (
             <div className="space-y-2">
               {channels.map((c) => (
-                <div key={c.id} className="bg-[#111111] border border-white/8 rounded-xl p-4 flex items-center justify-between">
+                <div key={c.id} className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between">
                   <div>
                     <p className="text-sm font-semibold text-white">{c.name}</p>
                     <p className="text-xs text-zinc-500">@{c.username} · {c.subscriberCount} subscribers</p>
@@ -1890,13 +2078,13 @@ export function AdminDashboardPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search gift, sender, or recipient..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
                   />
                 </div>
                 <select
                   value={ghSort}
                   onChange={(e) => setGhSort(e.target.value as typeof ghSort)}
-                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
                 >
                   <option value="newest">Newest first</option>
                   <option value="oldest">Oldest first</option>
@@ -1905,7 +2093,7 @@ export function AdminDashboardPage() {
                 </select>
               </div>
 
-              <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+              <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
                 {ghSlice.length === 0 ? (
                   <p className="p-8 text-center text-sm text-zinc-400">No gift transaction records found.</p>
                 ) : (
@@ -1926,7 +2114,7 @@ export function AdminDashboardPage() {
                           </p>
                         </div>
                       </div>
-                      <span className="font-mono font-semibold text-[#FF6A00] tabular-nums shrink-0">
+                      <span className="font-mono font-semibold text-yellow-400 tabular-nums shrink-0">
                         {g.price.toLocaleString()} ★
                       </span>
                     </div>
@@ -1971,13 +2159,13 @@ export function AdminDashboardPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search user, UID, or gift..."
-                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white"
+                    className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
                   />
                 </div>
                 <select
                   value={txTypeFilter}
                   onChange={(e) => setTxTypeFilter(e.target.value as typeof txTypeFilter)}
-                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
                 >
                   <option value="all">All types</option>
                   <option value="star_purchase">Star Purchase</option>
@@ -1989,7 +2177,7 @@ export function AdminDashboardPage() {
                 <select
                   value={txDirFilter}
                   onChange={(e) => setTxDirFilter(e.target.value as typeof txDirFilter)}
-                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
                 >
                   <option value="all">All directions</option>
                   <option value="credit">Credits (+)</option>
@@ -1998,15 +2186,46 @@ export function AdminDashboardPage() {
                 <select
                   value={txSort}
                   onChange={(e) => setTxSort(e.target.value as typeof txSort)}
-                  className="px-3 py-2 rounded-xl bg-[#111111] border border-white/10 text-xs text-white"
+                  className="px-3 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-xs text-white"
                 >
                   <option value="newest">Newest first</option>
                   <option value="oldest">Oldest first</option>
                   <option value="amount_desc">Highest amount</option>
                 </select>
+                {txs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        title: `Clear ${txs.length} transaction history record${txs.length === 1 ? '' : 's'}?`,
+                        description:
+                          'Deletes displayed Star transaction logs only. User wallets, Star balances, and gifts remain completely untouched.',
+                        confirmLabel: 'Clear History',
+                        onConfirm: async () => {
+                          setConfirmState(null);
+                          try {
+                            const batch = writeBatch(db);
+                            txs.slice(0, 400).forEach((t) =>
+                              batch.delete(doc(db, 'starTransactions', t.id))
+                            );
+                            await batch.commit();
+                            showToast(`Cleared ${Math.min(txs.length, 400)} transaction record(s).`, 'success');
+                            void loadAll();
+                          } catch (err) {
+                            showToast(extractErrorMessage(err), 'error');
+                          }
+                        },
+                      })
+                    }
+                    className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 ml-auto"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear History
+                  </button>
+                )}
               </div>
 
-              <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
+              <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
                 {txSlice.length === 0 ? (
                   <p className="p-8 text-center text-sm text-zinc-400">No transactions match filters.</p>
                 ) : (
@@ -2023,13 +2242,41 @@ export function AdminDashboardPage() {
                             {formatRelativeTime(t.createdAt)}
                           </p>
                         </div>
-                        <span
-                          className={`font-mono font-semibold tabular-nums shrink-0 ${
-                            t.direction === 'credit' ? 'text-emerald-400' : 'text-[#FF6A00]'
-                          }`}
-                        >
-                          {t.direction === 'credit' ? '+' : '-'}{t.amount.toLocaleString()} ★
-                        </span>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span
+                            className={`font-mono font-semibold tabular-nums ${
+                              t.direction === 'credit' ? 'text-emerald-400' : 'text-yellow-400'
+                            }`}
+                          >
+                            {t.direction === 'credit' ? '+' : '-'}{t.amount.toLocaleString()} ★
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmState({
+                                title: 'Delete transaction record?',
+                                description:
+                                  'Removes this log entry from transaction history. User wallet balances are NOT changed.',
+                                confirmLabel: 'Delete',
+                                onConfirm: async () => {
+                                  setConfirmState(null);
+                                  try {
+                                    await deleteDoc(doc(db, 'starTransactions', t.id));
+                                    showToast('Transaction record deleted.', 'success');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                },
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300"
+                            title="Delete transaction record"
+                            aria-label="Delete transaction record"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -2069,7 +2316,7 @@ export function AdminDashboardPage() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveGift}
-            className="w-full max-w-lg bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">
@@ -2080,12 +2327,12 @@ export function AdminDashboardPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-4 p-3 rounded-xl bg-[#0a0a0a] border border-white/8">
+            <div className="flex items-center gap-4 p-3 rounded-xl bg-[#080d1e] border border-white/8">
               {giftImagePreviewUrl ? (
                 <img
                   src={giftImagePreviewUrl}
                   alt={giftName || 'Selected gift preview'}
-                  className="w-16 h-16 rounded-xl object-cover shrink-0 border border-[#FF6A00]/60"
+                  className="w-16 h-16 rounded-xl object-cover shrink-0 border border-[#8B5CF6]/60"
                 />
               ) : (
                 <GiftVisual
@@ -2097,7 +2344,7 @@ export function AdminDashboardPage() {
               )}
               <div className="text-xs text-zinc-400 min-w-0">
                 <p className="font-medium text-white truncate">{giftName || 'Gift preview'}</p>
-                <p className="text-[#FF6A00] font-mono font-semibold">{Number(giftPrice || 0).toLocaleString()} ★</p>
+                <p className="text-yellow-400 font-mono font-semibold">{Number(giftPrice || 0).toLocaleString()} ★</p>
                 {giftImageFile && (
                   <p className="text-emerald-400 mt-0.5 truncate">
                     Ready to upload: {giftImageFile.name} ({formatBytes(giftImageFile.size)})
@@ -2110,7 +2357,7 @@ export function AdminDashboardPage() {
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] text-zinc-400">
                   <span>Uploading gift image...</span>
-                  <span className="font-mono tabular-nums text-[#FF6A00]">{giftUploadProgress}%</span>
+                  <span className="font-mono tabular-nums text-[#8B5CF6]">{giftUploadProgress}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                   <div
@@ -2136,7 +2383,7 @@ export function AdminDashboardPage() {
                   maxLength={60}
                   value={giftName}
                   onChange={(e) => setGiftName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
                 />
               </div>
               <div className="space-y-1">
@@ -2148,7 +2395,7 @@ export function AdminDashboardPage() {
                   max={1000000}
                   value={giftPrice}
                   onChange={(e) => setGiftPrice(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                  className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white font-mono tabular-nums"
                 />
               </div>
             </div>
@@ -2160,7 +2407,7 @@ export function AdminDashboardPage() {
                 maxLength={240}
                 value={giftDesc}
                 onChange={(e) => setGiftDesc(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+                className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
               />
             </div>
 
@@ -2170,7 +2417,7 @@ export function AdminDashboardPage() {
                 <select
                   value={giftCategory}
                   onChange={(e) => setGiftCategory(e.target.value as GiftCategory)}
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-xs text-white"
                 >
                   <option value="classic">Classic</option>
                   <option value="luxury">Luxury</option>
@@ -2183,7 +2430,7 @@ export function AdminDashboardPage() {
                 <select
                   value={giftRarity}
                   onChange={(e) => setGiftRarity(e.target.value as GiftRarity)}
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-xs text-white"
                 >
                   <option value="common">Common</option>
                   <option value="rare">Rare</option>
@@ -2196,7 +2443,7 @@ export function AdminDashboardPage() {
                 <select
                   value={giftImageKey}
                   onChange={(e) => setGiftImageKey(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white"
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-xs text-white"
                 >
                   {IMAGE_KEY_OPTIONS.map((k) => (
                     <option key={k} value={k}>{k.replace(/_/g, ' ')}</option>
@@ -2219,9 +2466,9 @@ export function AdminDashboardPage() {
                   type="button"
                   disabled={savingGift}
                   onClick={() => giftFileRef.current?.click()}
-                  className="flex-1 px-3 py-2.5 rounded-xl border border-dashed border-white/20 hover:border-[#FF6A00]/60 bg-[#0a0a0a] text-xs text-zinc-300 flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-dashed border-white/20 hover:border-[#8B5CF6]/60 bg-[#080d1e] text-xs text-zinc-300 flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                  <Upload className="w-4 h-4 text-[#FF6A00]" />
+                  <Upload className="w-4 h-4 text-[#8B5CF6]" />
                   {giftImageFile ? giftImageFile.name : 'Upload gift image (JPG, PNG, WebP, GIF, max 5 MB)'}
                 </button>
                 {giftImageFile && (
@@ -2246,7 +2493,7 @@ export function AdminDashboardPage() {
                 value={giftImageUrl}
                 onChange={(e) => setGiftImageUrl(e.target.value)}
                 placeholder="Or paste image URL (https://...)"
-                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white placeholder-zinc-500"
+                className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-xs text-white placeholder-zinc-500"
               />
             </div>
 
@@ -2256,7 +2503,7 @@ export function AdminDashboardPage() {
                   type="checkbox"
                   checked={giftActive}
                   onChange={(e) => setGiftActive(e.target.checked)}
-                  className="accent-[#FF6A00]"
+                  className="accent-[#8B5CF6]"
                 />
                 Enabled in Marketplace
               </label>
@@ -2265,7 +2512,7 @@ export function AdminDashboardPage() {
                   type="checkbox"
                   checked={giftPremiumOnly}
                   onChange={(e) => setGiftPremiumOnly(e.target.checked)}
-                  className="accent-[#FF6A00]"
+                  className="accent-[#8B5CF6]"
                 />
                 Premium Members Only
               </label>
@@ -2314,7 +2561,7 @@ export function AdminDashboardPage() {
               setSuspendReasonTarget(null);
               await setAccountSuspended(target, true, reason);
             }}
-            className="w-full max-w-md bg-[#121212] border border-[#FF3030]/35 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-[#0f1632] border border-[#FF3030]/35 rounded-2xl p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">
@@ -2342,7 +2589,7 @@ export function AdminDashboardPage() {
                 value={suspendReason}
                 onChange={(e) => setSuspendReason(e.target.value)}
                 placeholder="Reason shown to the user..."
-                className="w-full px-3 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+                className="w-full px-3 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
               />
             </div>
             <div className="flex justify-end gap-2 pt-1">
@@ -2367,7 +2614,7 @@ export function AdminDashboardPage() {
       {/* PAYMENT PROOF IMAGE PREVIEW MODAL */}
       {previewProof && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-2xl w-full bg-[#121212] border border-white/10 rounded-2xl p-4 space-y-3">
+          <div className="max-w-2xl w-full bg-[#0f1632] border border-white/10 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-white">{previewProof.title}</p>
               <button

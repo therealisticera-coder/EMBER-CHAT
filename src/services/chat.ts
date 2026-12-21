@@ -1,12 +1,14 @@
 import {
   arrayUnion,
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
   getDocs,
   increment,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -99,7 +101,7 @@ export async function ensureDirectChat(me: UserProfile, peer: UserProfile): Prom
 }
 
 export async function uploadChatAttachment(params: {
-  scope: 'dm' | 'group';
+  scope: 'dm' | 'group' | 'channel';
   contextId: string;
   file: File;
   onProgress?: (percent: number) => void;
@@ -178,6 +180,31 @@ export async function uploadChatAttachment(params: {
 
     xhr.send(formData);
   });
+}
+
+export async function cleanupCloudinaryAttachment(
+  publicId: string | undefined,
+  resourceType: 'image' | 'video' | 'raw' | '' | undefined
+): Promise<void> {
+  if (!publicId || !publicId.startsWith('ember-chat/attachments/')) return;
+  const user = auth.currentUser;
+  if (!user) return;
+  try {
+    const idToken = await user.getIdToken();
+    await fetch('/api/chat/cleanup-attachment', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        publicId,
+        resourceType: resourceType || 'image',
+      }),
+    });
+  } catch {
+    // Non-fatal: Firestore deletion already succeeded
+  }
 }
 
 export async function sendChatMessage(params: {
@@ -361,19 +388,80 @@ export async function deleteMessageForMe(chatId: string, messageId: string, uid:
   }
 }
 
-// 2. Unsend one message for everyone (sender only)
-export async function unsendMessageForEveryone(chatId: string, messageId: string) {
+// 2. Unsend one message for everyone (permanent removal from both sides)
+export async function unsendMessageForEveryone(chatId: string, messageId: string, peerId?: string) {
   const path = `chats/${chatId}/messages/${messageId}`;
   try {
-    await updateDoc(doc(db, path), {
-      unsent: true,
-      text: '',
-      mediaUrl: '',
-      fileName: '',
+    const msgRef = doc(db, path);
+    const snap = await getDoc(msgRef);
+    const deletedData = snap.exists() ? (snap.data() as ChatMessage) : null;
+
+    await deleteDoc(msgRef);
+
+    // Recompute parent chat preview from remaining messages
+    const remainingSnap = await getDocs(
+      query(collection(db, 'chats', chatId, 'messages'), orderBy('createdAt', 'desc'), limit(25))
+    );
+    const remaining = remainingSnap.docs
+      .map((d) => d.data() as ChatMessage)
+      .filter((m) => !m.unsent);
+    const latest = remaining[0] || null;
+
+    const previewText = !latest
+      ? ''
+      : latest.type === 'gift'
+      ? `Sent a gift: ${latest.giftPayload?.giftName || 'Gift'}`
+      : latest.type === 'image'
+      ? latest.text || 'Photo'
+      : latest.type === 'video'
+      ? latest.text || 'Video'
+      : latest.type === 'voice'
+      ? 'Voice message'
+      : latest.type === 'document'
+      ? latest.fileName || 'Document'
+      : latest.type === 'call'
+      ? latest.text || 'Call'
+      : latest.text || '';
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'chats', chatId), {
+      lastMessageText: previewText.slice(0, 240),
+      lastMessageType: latest ? latest.type : 'text',
+      lastMessageSenderId: latest ? latest.senderId : '',
+      lastMessageAt: latest?.createdAt || serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    if (
+      peerId &&
+      deletedData &&
+      deletedData.senderId !== peerId &&
+      !deletedData.readBy?.includes(peerId)
+    ) {
+      const peerMetaRef = doc(db, 'chats', chatId, 'meta', peerId);
+      const peerMetaSnap = await getDoc(peerMetaRef);
+      if (peerMetaSnap.exists()) {
+        const currentUnread = Math.max(0, Number(peerMetaSnap.data()?.unreadCount || 0));
+        if (currentUnread > 0) {
+          batch.update(peerMetaRef, {
+            unreadCount: currentUnread - 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+
+    await batch.commit();
+
+    // Clean up associated Cloudinary asset only if no other remaining message references it
+    if (deletedData?.mediaPublicId) {
+      const stillReferenced = remaining.some((m) => m.mediaPublicId === deletedData.mediaPublicId);
+      if (!stillReferenced) {
+        void cleanupCloudinaryAttachment(deletedData.mediaPublicId, deletedData.mediaResourceType);
+      }
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

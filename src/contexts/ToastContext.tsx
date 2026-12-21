@@ -38,11 +38,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             role="status"
-            className="pointer-events-auto flex items-start gap-3 bg-[#141414]/95 backdrop-blur-md border border-white/10 rounded-xl px-4 py-3 shadow-2xl text-sm text-zinc-100"
+            className="pointer-events-auto flex items-start gap-3 bg-[#111938]/95 backdrop-blur-md border border-white/10 rounded-xl px-4 py-3 shadow-2xl text-sm text-zinc-100"
           >
             {t.kind === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />}
             {t.kind === 'error' && <AlertCircle className="w-4 h-4 text-[#FF3030] shrink-0 mt-0.5" />}
-            {t.kind === 'info' && <Info className="w-4 h-4 text-[#FF6A00] shrink-0 mt-0.5" />}
+            {t.kind === 'info' && <Info className="w-4 h-4 text-[#8B5CF6] shrink-0 mt-0.5" />}
             <span className="flex-1 leading-snug">{t.message}</span>
             <button
               type="button"

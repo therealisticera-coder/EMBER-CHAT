@@ -138,7 +138,7 @@ export function ChatAttachment({
       <div className="flex items-start gap-2.5">
         <div
           className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-            isMine ? 'bg-black/20 text-white' : 'bg-[#FF6A00]/15 text-[#FF6A00]'
+            isMine ? 'bg-black/20 text-white' : 'bg-[#8B5CF6]/15 text-[#8B5CF6]'
           }`}
         >
           <FileText className="w-5 h-5" />

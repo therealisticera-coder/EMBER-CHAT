@@ -130,7 +130,7 @@ export function PollCard({
       className={`rounded-xl p-3 space-y-3 min-w-[240px] ${
         onOrange
           ? 'bg-black/25 border border-white/20 text-white'
-          : 'bg-[#0e0e0e] border border-white/10 text-zinc-100'
+          : 'bg-[#0b1128] border border-white/10 text-zinc-100'
       }`}
     >
       <div className="space-y-1">
@@ -167,7 +167,7 @@ export function PollCard({
                 isSelected
                   ? onOrange
                     ? 'border-white/70 bg-white/15'
-                    : 'border-[#FF6A00]/70 bg-[#FF6A00]/10'
+                    : 'border-[#8B5CF6]/70 bg-[#8B5CF6]/10'
                   : onOrange
                     ? 'border-white/20 bg-black/20 hover:bg-black/30'
                     : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.07]'
@@ -175,7 +175,7 @@ export function PollCard({
             >
               <div
                 className={`absolute inset-y-0 left-0 transition-all duration-300 ${
-                  onOrange ? 'bg-white/20' : 'bg-[#FF6A00]/20'
+                  onOrange ? 'bg-white/20' : 'bg-[#8B5CF6]/20'
                 }`}
                 style={{ width: `${pct}%` }}
               />
@@ -185,8 +185,8 @@ export function PollCard({
                     className={`w-4 h-4 rounded-${poll.multiChoice ? 'md' : 'full'} border flex items-center justify-center shrink-0 ${
                       isSelected
                         ? onOrange
-                          ? 'bg-white text-[#FF6A00] border-white'
-                          : 'bg-[#FF6A00] text-white border-[#FF6A00]'
+                          ? 'bg-white text-[#8B5CF6] border-white'
+                          : 'bg-[#8B5CF6] text-white border-[#8B5CF6]'
                         : 'border-white/30'
                     }`}
                   >
@@ -211,7 +211,7 @@ export function PollCard({
           disabled={voting || !draftChanged}
           onClick={() => void handleSubmitMulti()}
           className={`w-full py-1.5 rounded-lg text-xs font-semibold transition-opacity disabled:opacity-40 ${
-            onOrange ? 'bg-white text-[#FF6A00]' : 'ember-gradient text-white'
+            onOrange ? 'bg-white text-[#8B5CF6]' : 'ember-gradient text-white'
           }`}
         >
           {voting ? 'Saving vote...' : mySelection.length > 0 ? 'Update Vote' : 'Submit Vote'}

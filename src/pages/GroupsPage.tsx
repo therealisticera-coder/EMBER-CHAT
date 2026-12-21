@@ -26,6 +26,7 @@ import { db } from '../firebase/config';
 import { Avatar } from '../components/Avatar';
 import { ChatAttachment } from '../components/ChatAttachment';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { QuickReactionTrigger, ReactionSummaryBar } from '../components/EmojiReactionPicker';
 import { PollCard } from '../components/PollCard';
 import { PollCreatorModal } from '../components/PollCreatorModal';
 import { useAuth } from '../contexts/AuthContext';
@@ -41,6 +42,7 @@ import {
   setGroupMemberRole,
   toggleGroupMessagePin,
   toggleGroupMessageReaction,
+  unsendGroupMessage,
   voteGroupPoll,
 } from '../services/groupsChannels';
 import { uploadChatAttachment } from '../services/chat';
@@ -182,9 +184,9 @@ export function GroupsPage() {
   };
 
   return (
-    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#080808] overflow-hidden">
+    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#050711] overflow-hidden">
       {/* Group List */}
-      <aside className={`${selectedId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 border-r border-white/8 bg-[#0b0b0b]`}>
+      <aside className={`${selectedId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 border-r border-white/8 bg-[#080c1d]`}>
         <div className="p-4 border-b border-white/8 flex items-center justify-between">
           <h1 className="text-xl font-bold text-white">Groups</h1>
           <button
@@ -217,7 +219,7 @@ export function GroupsPage() {
                 type="button"
                 onClick={() => { setSelectedId(g.id); setShowMembers(false); }}
                 className={`w-full p-3 rounded-xl text-left flex items-center gap-3 transition-colors ${
-                  selectedId === g.id ? 'bg-[#FF6A00]/15 border border-[#FF6A00]/30' : 'hover:bg-white/5 border border-transparent'
+                  selectedId === g.id ? 'bg-[#8B5CF6]/15 border border-[#8B5CF6]/30' : 'hover:bg-white/5 border border-transparent'
                 }`}
               >
                 <Avatar name={g.name} size="md" />
@@ -243,7 +245,7 @@ export function GroupsPage() {
           </div>
         ) : (
           <>
-            <header className="h-16 px-4 bg-[#0b0b0b] border-b border-white/8 flex items-center justify-between gap-3">
+            <header className="h-16 px-4 bg-[#080c1d] border-b border-white/8 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button type="button" onClick={() => setSelectedId(null)} className="md:hidden text-zinc-300">
                   <ArrowLeft className="w-5 h-5" />
@@ -294,17 +296,18 @@ export function GroupsPage() {
             <div className="flex-1 flex min-h-0">
               <div className="flex-1 flex flex-col min-w-0">
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 wallpaper-carbon">
-                  {messages.map((m) => {
+                  {messages.filter((m) => !m.unsent).map((m) => {
                     const isMine = m.senderId === uid;
+                    const canDeleteMsg = isMine || isGroupAdmin;
                     return (
-                      <div key={m.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                      <div key={m.id} className={`group flex flex-col gap-1 ${isMine ? 'items-end' : 'items-start'}`}>
                         <div
                           className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm border ${
-                            isMine ? 'bg-[#FF6A00] border-[#FF6A00]/40 text-white' : 'bg-[#161616] border-white/8 text-zinc-100'
+                            isMine ? 'bg-[#8B5CF6] border-[#8B5CF6]/40 text-white' : 'bg-[#141d3f] border-white/8 text-zinc-100'
                           }`}
                         >
                           {!isMine && (
-                            <p className="text-[11px] font-semibold text-[#FF6A00] mb-0.5">
+                            <p className="text-[11px] font-semibold text-[#8B5CF6] mb-0.5">
                               {m.senderName} <span className="text-zinc-500 font-normal">@{m.senderUsername}</span>
                             </p>
                           )}
@@ -335,16 +338,6 @@ export function GroupsPage() {
                           )}
                           <div className="flex items-center justify-between gap-3 mt-1">
                             <div className="flex items-center gap-1">
-                              {['🔥', '👍'].map((em) => (
-                                <button
-                                  key={em}
-                                  type="button"
-                                  onClick={() => void toggleGroupMessageReaction(activeGroup.id, m, uid, em)}
-                                  className="text-xs opacity-75 hover:opacity-100"
-                                >
-                                  {em}
-                                </button>
-                              ))}
                               {isGroupAdmin && (
                                 <button
                                   type="button"
@@ -355,9 +348,38 @@ export function GroupsPage() {
                                   <Pin className="w-3 h-3" />
                                 </button>
                               )}
+                              {canDeleteMsg && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await unsendGroupMessage(activeGroup.id, m.id);
+                                      showToast('Message deleted.', 'info');
+                                    } catch (err) {
+                                      showToast(extractErrorMessage(err), 'error');
+                                    }
+                                  }}
+                                  className="text-xs opacity-75 hover:opacity-100 hover:text-rose-300"
+                                  title="Unsend / delete message for everyone"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
                             <span className="text-[10px] opacity-70 tabular-nums">{formatTime(m.createdAt)}</span>
                           </div>
+                        </div>
+                        <ReactionSummaryBar
+                          reactions={m.reactions}
+                          currentUid={uid}
+                          onToggle={(em) => void toggleGroupMessageReaction(activeGroup.id, m, uid, em)}
+                        />
+                        <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                          <QuickReactionTrigger
+                            quickEmojis={['🔥', '👍', '❤️', '😂']}
+                            onReact={(em) => void toggleGroupMessageReaction(activeGroup.id, m, uid, em)}
+                            align={isMine ? 'right' : 'left'}
+                          />
                         </div>
                       </div>
                     );
@@ -365,10 +387,10 @@ export function GroupsPage() {
                 </div>
 
                 {uploading && uploadProgress !== null && (
-                  <div className="px-4 py-2 bg-[#121212] border-t border-white/8 space-y-1">
+                  <div className="px-4 py-2 bg-[#0f1632] border-t border-white/8 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-zinc-400">
                       <span>Uploading attachment...</span>
-                      <span className="font-mono tabular-nums text-[#FF6A00]">{uploadProgress}%</span>
+                      <span className="font-mono tabular-nums text-[#8B5CF6]">{uploadProgress}%</span>
                     </div>
                     <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
                       <div
@@ -379,7 +401,7 @@ export function GroupsPage() {
                   </div>
                 )}
 
-                <form onSubmit={handleSend} className="p-3 bg-[#0b0b0b] border-t border-white/8 flex items-center gap-2">
+                <form onSubmit={handleSend} className="p-3 bg-[#080c1d] border-t border-white/8 flex items-center gap-2">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -391,7 +413,7 @@ export function GroupsPage() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading}
-                    className="p-2.5 rounded-xl bg-[#151515] hover:bg-white/10 border border-white/8 text-zinc-300 hover:text-[#FF6A00] transition-colors disabled:opacity-40"
+                    className="p-2.5 rounded-xl bg-[#121b3b] hover:bg-white/10 border border-white/8 text-zinc-300 hover:text-[#8B5CF6] transition-colors disabled:opacity-40"
                     title="Attach image, video, audio, PDF, or document"
                     aria-label="Attach file"
                   >
@@ -400,7 +422,7 @@ export function GroupsPage() {
                   <button
                     type="button"
                     onClick={() => setShowPollModal(true)}
-                    className="p-2.5 rounded-xl bg-[#151515] hover:bg-white/10 border border-white/8 text-zinc-300 hover:text-[#FF6A00] transition-colors"
+                    className="p-2.5 rounded-xl bg-[#121b3b] hover:bg-white/10 border border-white/8 text-zinc-300 hover:text-[#8B5CF6] transition-colors"
                     title="Create poll"
                     aria-label="Create poll"
                   >
@@ -415,7 +437,7 @@ export function GroupsPage() {
                         ? `Uploading${uploadProgress !== null ? ` ${uploadProgress}%` : ''}...`
                         : 'Message group (use @username to mention)...'
                     }
-                    className="flex-1 px-4 py-2.5 rounded-xl bg-[#151515] border border-white/8 text-sm text-white"
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-[#121b3b] border border-white/8 text-sm text-white"
                   />
                   <button type="submit" className="p-2.5 rounded-xl ember-gradient text-white">
                     <Send className="w-4 h-4" />
@@ -424,7 +446,7 @@ export function GroupsPage() {
               </div>
 
               {showMembers && (
-                <aside className="w-64 shrink-0 border-l border-white/8 bg-[#0b0b0b] p-3 overflow-y-auto space-y-3">
+                <aside className="w-64 shrink-0 border-l border-white/8 bg-[#080c1d] p-3 overflow-y-auto space-y-3">
                   <h3 className="text-xs font-semibold text-zinc-300">Members ({members.length})</h3>
                   <div className="space-y-2">
                     {members.map((mem) => (
@@ -432,7 +454,7 @@ export function GroupsPage() {
                         <div className="min-w-0">
                           <p className="text-white font-medium truncate flex items-center gap-1">
                             {mem.displayName}
-                            {mem.role === 'owner' && <Crown className="w-3 h-3 text-[#FF6A00]" />}
+                            {mem.role === 'owner' && <Crown className="w-3 h-3 text-[#8B5CF6]" />}
                             {mem.role === 'admin' && <Shield className="w-3 h-3 text-[#3B9EFF]" />}
                           </p>
                           <p className="text-zinc-500">@{mem.username}</p>
@@ -493,7 +515,7 @@ export function GroupsPage() {
       {/* Create Group Modal */}
       {showCreate && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleCreate} className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4">
+          <form onSubmit={handleCreate} className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">Create Group</h2>
               <button type="button" onClick={() => setShowCreate(false)} className="text-zinc-400 hover:text-white">
@@ -507,7 +529,7 @@ export function GroupsPage() {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Group name"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             />
             <textarea
               rows={2}
@@ -515,7 +537,7 @@ export function GroupsPage() {
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               placeholder="Description (optional)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
             />
             <div className="max-h-40 overflow-y-auto space-y-1">
               <p className="text-xs text-zinc-400">Select initial members</p>
@@ -532,7 +554,7 @@ export function GroupsPage() {
                         return n;
                       });
                     }}
-                    className="accent-[#FF6A00]"
+                    className="accent-[#8B5CF6]"
                   />
                   {u.displayName} (@{u.username})
                 </label>

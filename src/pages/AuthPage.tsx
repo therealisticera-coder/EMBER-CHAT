@@ -99,12 +99,12 @@ export function AuthPage() {
 
   if (needsEmailVerification) {
     return (
-      <div className="min-h-screen bg-[#080808] flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-[#111111] border border-white/10 rounded-2xl p-8 space-y-6 text-center">
+      <div className="min-h-screen bg-[#050711] flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-[#0d132b] border border-white/10 rounded-2xl p-8 space-y-6 text-center">
           <div className="flex justify-center">
             <BrandMark size="md" />
           </div>
-          <div className="w-14 h-14 rounded-2xl bg-[#FF6A00]/15 text-[#FF6A00] flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-[#8B5CF6]/15 text-[#8B5CF6] flex items-center justify-center mx-auto">
             <Mail className="w-7 h-7" />
           </div>
           <div className="space-y-2">
@@ -158,8 +158,8 @@ export function AuthPage() {
 
   if (needsOnboarding) {
     return (
-      <div className="min-h-screen bg-[#080808] flex items-center justify-center p-6">
-        <div className="w-full max-w-lg bg-[#111111] border border-white/10 rounded-2xl p-8 space-y-6">
+      <div className="min-h-screen bg-[#050711] flex items-center justify-center p-6">
+        <div className="w-full max-w-lg bg-[#0d132b] border border-white/10 rounded-2xl p-8 space-y-6">
           <div className="flex items-center justify-between">
             <BrandMark size="md" />
             <button
@@ -175,7 +175,7 @@ export function AuthPage() {
             <h1 className="text-2xl font-bold text-white">Claim your handle</h1>
             <p className="text-sm text-zinc-400">
               Choose a unique username to create your profile. New accounts start with{' '}
-              <span className="text-[#FF6A00] font-semibold">5,000 DEMO STARS</span>.
+              <span className="text-[#8B5CF6] font-semibold">5,000 DEMO STARS</span>.
             </p>
           </div>
 
@@ -193,7 +193,7 @@ export function AuthPage() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24))}
                   placeholder="ember_creator"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0b0b0b] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#FF6A00]"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#080c1d] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#8B5CF6]"
                 />
               </div>
               <p className="text-xs text-zinc-500">3–24 characters. Letters, numbers, and underscores.</p>
@@ -213,7 +213,7 @@ export function AuthPage() {
                   value={displayName || firebaseUser?.displayName || ''}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Your Name"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0b0b0b] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#FF6A00]"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#080c1d] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#8B5CF6]"
                 />
               </div>
             </div>
@@ -229,7 +229,7 @@ export function AuthPage() {
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder="Tell people what you're building or chatting about..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0b0b] border border-white/10 text-white placeholder-zinc-500 text-sm resize-none focus:border-[#FF6A00]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080c1d] border border-white/10 text-white placeholder-zinc-500 text-sm resize-none focus:border-[#8B5CF6]"
               />
             </div>
 
@@ -254,7 +254,7 @@ export function AuthPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#080808] grid lg:grid-cols-12">
+    <div className="min-h-screen bg-[#050711] grid lg:grid-cols-12">
       {/* Left Hero Panel */}
       <div className="relative hidden lg:flex lg:col-span-7 flex-col justify-between p-12 overflow-hidden border-r border-white/8">
         <img
@@ -263,7 +263,7 @@ export function AuthPage() {
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover opacity-80"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#080808] via-[#080808]/60 to-[#080808]/35" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050711] via-[#050711]/60 to-[#050711]/35" />
 
         <div className="relative z-10">
           <BrandMark size="lg" />
@@ -279,21 +279,21 @@ export function AuthPage() {
           <div className="grid grid-cols-3 gap-6 pt-4 border-t border-white/10">
             <div>
               <p className="text-sm font-semibold text-white flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-[#FF6A00]" />
+                <CheckCircle2 className="w-4 h-4 text-[#8B5CF6]" />
                 Real-Time Sync
               </p>
               <p className="text-xs text-zinc-400 mt-1">Read receipts, edits, replies, and 7 deletion controls.</p>
             </div>
             <div>
               <p className="text-sm font-semibold text-white flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#FF6A00]" />
+                <ShieldCheck className="w-4 h-4 text-[#8B5CF6]" />
                 Separate Graph
               </p>
               <p className="text-xs text-zinc-400 mt-1">Distinct follow lists, friend requests, and block rules.</p>
             </div>
             <div>
               <p className="text-sm font-semibold text-white flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-[#FF6A00]" />
+                <CheckCircle2 className="w-4 h-4 text-[#8B5CF6]" />
                 WebRTC Calls
               </p>
               <p className="text-xs text-zinc-400 mt-1">Audio and video signaling powered by Firestore.</p>
@@ -332,7 +332,7 @@ export function AuthPage() {
                 type="button"
                 onClick={handleGoogle}
                 disabled={busy}
-                className="w-full py-3 px-4 rounded-xl bg-white text-[#0b0b0b] font-semibold text-sm flex items-center justify-center gap-3 hover:bg-zinc-100 transition-colors disabled:opacity-60"
+                className="w-full py-3 px-4 rounded-xl bg-white text-[#080c1d] font-semibold text-sm flex items-center justify-center gap-3 hover:bg-zinc-100 transition-colors disabled:opacity-60"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                   <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -366,7 +366,7 @@ export function AuthPage() {
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Alex Mercer"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#111111] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#FF6A00]"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0d132b] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#8B5CF6]"
                   />
                 </div>
               </div>
@@ -386,7 +386,7 @@ export function AuthPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#111111] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#FF6A00]"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0d132b] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#8B5CF6]"
                 />
               </div>
             </div>
@@ -404,7 +404,7 @@ export function AuthPage() {
                         setError('');
                         setMode('forgot');
                       }}
-                      className="text-xs text-[#FF6A00] hover:underline"
+                      className="text-xs text-[#8B5CF6] hover:underline"
                     >
                       Forgot password?
                     </button>
@@ -421,7 +421,7 @@ export function AuthPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#111111] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#FF6A00]"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0d132b] border border-white/10 text-white placeholder-zinc-500 text-sm focus:border-[#8B5CF6]"
                   />
                 </div>
               </div>
@@ -458,7 +458,7 @@ export function AuthPage() {
                     setError('');
                     setMode('signup');
                   }}
-                  className="text-[#FF6A00] font-medium hover:underline"
+                  className="text-[#8B5CF6] font-medium hover:underline"
                 >
                   Create an account
                 </button>
@@ -470,7 +470,7 @@ export function AuthPage() {
                   setError('');
                   setMode('login');
                 }}
-                className="text-[#FF6A00] font-medium hover:underline"
+                className="text-[#8B5CF6] font-medium hover:underline"
               >
                 Back to sign in
               </button>

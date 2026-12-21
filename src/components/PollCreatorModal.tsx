@@ -94,11 +94,11 @@ export function PollCreatorModal({
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-            <BarChart2 className="w-5 h-5 text-[#FF6A00]" />
+            <BarChart2 className="w-5 h-5 text-[#8B5CF6]" />
             Create {contextLabel}
           </h2>
           <button
@@ -123,7 +123,7 @@ export function PollCreatorModal({
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="Ask a question..."
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#FF6A00]/60"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#8B5CF6]/60"
           />
         </div>
 
@@ -134,7 +134,7 @@ export function PollCreatorModal({
               <button
                 type="button"
                 onClick={handleAddOption}
-                className="text-xs text-[#FF6A00] hover:underline inline-flex items-center gap-1"
+                className="text-xs text-[#8B5CF6] hover:underline inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add option
@@ -150,7 +150,7 @@ export function PollCreatorModal({
                   value={opt}
                   onChange={(e) => handleOptionChange(idx, e.target.value)}
                   placeholder={`Option ${idx + 1}`}
-                  className="flex-1 px-3.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#FF6A00]/60"
+                  className="flex-1 px-3.5 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#8B5CF6]/60"
                 />
                 {options.length > 2 && (
                   <button
@@ -174,7 +174,7 @@ export function PollCreatorModal({
               type="checkbox"
               checked={multiChoice}
               onChange={(e) => setMultiChoice(e.target.checked)}
-              className="accent-[#FF6A00] w-4 h-4"
+              className="accent-[#8B5CF6] w-4 h-4"
             />
           </label>
           <label className="flex items-center justify-between gap-3 text-xs text-zinc-300 cursor-pointer">
@@ -183,7 +183,7 @@ export function PollCreatorModal({
               type="checkbox"
               checked={anonymous}
               onChange={(e) => setAnonymous(e.target.checked)}
-              className="accent-[#FF6A00] w-4 h-4"
+              className="accent-[#8B5CF6] w-4 h-4"
             />
           </label>
           <div className="space-y-1">
@@ -195,7 +195,7 @@ export function PollCreatorModal({
               type="datetime-local"
               value={closesAt}
               onChange={(e) => setClosesAt(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white focus:outline-none focus:border-[#FF6A00]/60"
+              className="w-full px-3.5 py-2 rounded-xl bg-[#080d1e] border border-white/10 text-xs text-white focus:outline-none focus:border-[#8B5CF6]/60"
             />
           </div>
         </div>

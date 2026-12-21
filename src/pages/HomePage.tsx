@@ -57,7 +57,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-8">
       {/* Welcome Banner */}
-      <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#101010] p-6 sm:p-8">
+      <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0c132c] p-6 sm:p-8">
         <img
           src={HERO_BANNER_URL}
           alt=""
@@ -65,7 +65,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover opacity-45"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#080808] via-[#080808]/85 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#050711] via-[#050711]/85 to-transparent" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-xl">
             <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
@@ -89,7 +89,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
               onClick={() => onNavigate('stars')}
               className="px-4 py-2.5 rounded-xl bg-white/8 hover:bg-white/12 border border-white/10 text-sm font-medium text-white inline-flex items-center gap-2 whitespace-nowrap transition-colors"
             >
-              <Gift className="w-4 h-4 text-[#FF6A00]" />
+              <Gift className="w-4 h-4 text-[#8B5CF6]" />
               Stars &amp; Gifts
             </button>
           </div>
@@ -98,26 +98,26 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
       {/* Summary Metrics Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#111111] border border-white/8 rounded-2xl p-4">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-4">
           <p className="text-xs text-zinc-500">Stars Balance</p>
           <p className="text-2xl font-bold text-white mt-1 font-mono tabular-nums flex items-center gap-2">
-            <Star className="w-4 h-4 text-[#FF6A00] fill-[#FF6A00]" />
+            <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
             {(wallet?.starsBalance ?? 0).toLocaleString()}
           </p>
         </div>
-        <div className="bg-[#111111] border border-white/8 rounded-2xl p-4">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-4">
           <p className="text-xs text-zinc-500">Followers</p>
           <p className="text-2xl font-bold text-white mt-1 font-mono tabular-nums">
             {(profile?.followersCount ?? 0).toLocaleString()}
           </p>
         </div>
-        <div className="bg-[#111111] border border-white/8 rounded-2xl p-4">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-4">
           <p className="text-xs text-zinc-500">Friends</p>
           <p className="text-2xl font-bold text-white mt-1 font-mono tabular-nums">
             {(profile?.friendsCount ?? 0).toLocaleString()}
           </p>
         </div>
-        <div className="bg-[#111111] border border-white/8 rounded-2xl p-4">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-4">
           <p className="text-xs text-zinc-500">Gifts Received</p>
           <p className="text-2xl font-bold text-white mt-1 font-mono tabular-nums">
             {(profile?.giftsReceivedCount ?? 0).toLocaleString()}
@@ -133,19 +133,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
             <button
               type="button"
               onClick={() => onNavigate('channels')}
-              className="text-xs font-medium text-[#FF6A00] hover:underline"
+              className="text-xs font-medium text-[#8B5CF6] hover:underline"
             >
               View all
             </button>
           </div>
           {channels.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 text-center space-y-2">
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 text-center space-y-2">
               <Megaphone className="w-7 h-7 text-zinc-600 mx-auto" />
               <p className="text-sm text-zinc-300">No public channels yet</p>
               <button
                 type="button"
                 onClick={() => onNavigate('channels')}
-                className="text-xs text-[#FF6A00] hover:underline"
+                className="text-xs text-[#8B5CF6] hover:underline"
               >
                 Create the first channel
               </button>
@@ -157,7 +157,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   key={c.id}
                   type="button"
                   onClick={() => onNavigate('channels')}
-                  className="w-full bg-[#111111] border border-white/8 hover:border-white/15 rounded-xl p-3.5 flex items-center justify-between gap-3 text-left transition-colors"
+                  className="w-full bg-[#0d132b] border border-white/8 hover:border-white/15 rounded-xl p-3.5 flex items-center justify-between gap-3 text-left transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white truncate">{c.name}</p>
@@ -165,7 +165,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       @{c.username} · {c.subscriberCount} subscribers
                     </p>
                   </div>
-                  <Megaphone className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                  <Megaphone className="w-4 h-4 text-[#8B5CF6] shrink-0" />
                 </button>
               ))}
             </div>
@@ -178,19 +178,19 @@ export function HomePage({ onNavigate }: HomePageProps) {
             <button
               type="button"
               onClick={() => onNavigate('stars')}
-              className="text-xs font-medium text-[#FF6A00] hover:underline"
+              className="text-xs font-medium text-[#8B5CF6] hover:underline"
             >
               Gift store
             </button>
           </div>
           {recentGifts.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-6 text-center space-y-2">
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 text-center space-y-2">
               <Gift className="w-7 h-7 text-zinc-600 mx-auto" />
               <p className="text-sm text-zinc-300">No gifts sent yet</p>
               <button
                 type="button"
                 onClick={() => onNavigate('stars')}
-                className="text-xs text-[#FF6A00] hover:underline"
+                className="text-xs text-[#8B5CF6] hover:underline"
               >
                 Browse Stars &amp; Gifts
               </button>
@@ -200,7 +200,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
               {recentGifts.map((g) => (
                 <div
                   key={g.id}
-                  className="bg-[#111111] border border-white/8 rounded-xl p-3 flex items-center gap-3"
+                  className="bg-[#0d132b] border border-white/8 rounded-xl p-3 flex items-center gap-3"
                 >
                   <GiftVisual
                     imageKey={g.imageKey}
@@ -215,7 +215,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                       {formatRelativeTime(g.createdAt)}
                     </p>
                   </div>
-                  <span className="text-xs font-mono font-semibold text-[#FF6A00] tabular-nums shrink-0">
+                  <span className="text-xs font-mono font-semibold text-yellow-400 tabular-nums shrink-0">
                     {g.price} ★
                   </span>
                 </div>

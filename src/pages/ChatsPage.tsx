@@ -39,6 +39,11 @@ import { db } from '../firebase/config';
 import { Avatar, UserBadges } from '../components/Avatar';
 import { ChatAttachment } from '../components/ChatAttachment';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  EmojiPickerPopover,
+  QuickReactionTrigger,
+  ReactionSummaryBar,
+} from '../components/EmojiReactionPicker';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { useCall } from '../contexts/CallContext';
@@ -312,6 +317,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
   const visibleMessages = useMemo(() => {
     const cutoff = activeMeta?.clearedAtMs || 0;
     return messages.filter((m) => {
+      if (m.unsent) return false;
       if (m.deletedFor?.includes(uid)) return false;
       if (cutoff > 0 && tsToMs(m.createdAt) <= cutoff) return false;
       if (msgSearch.trim()) {
@@ -588,12 +594,12 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
   };
 
   return (
-    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#080808] overflow-hidden">
+    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#050711] overflow-hidden">
       {/* Conversations List Pane */}
       <aside
         className={`${
           selectedChatId ? 'hidden md:flex' : 'flex'
-        } flex-col w-full md:w-80 lg:w-96 shrink-0 border-r border-white/8 bg-[#0b0b0b]`}
+        } flex-col w-full md:w-80 lg:w-96 shrink-0 border-r border-white/8 bg-[#080c1d]`}
       >
         <div className="p-4 border-b border-white/8 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -603,7 +609,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                 type="button"
                 onClick={() => setShowCallHistory((v) => !v)}
                 className={`p-2 rounded-lg transition-colors ${
-                  showCallHistory ? 'bg-[#FF6A00]/20 text-[#FF6A00]' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                  showCallHistory ? 'bg-[#8B5CF6]/20 text-[#8B5CF6]' : 'text-zinc-400 hover:text-white hover:bg-white/5'
                 }`}
                 title="Call history"
                 aria-label="Call history"
@@ -614,7 +620,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                 type="button"
                 onClick={() => setShowArchived((v) => !v)}
                 className={`p-2 rounded-lg transition-colors ${
-                  showArchived ? 'bg-[#FF6A00]/20 text-[#FF6A00]' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                  showArchived ? 'bg-[#8B5CF6]/20 text-[#8B5CF6]' : 'text-zinc-400 hover:text-white hover:bg-white/5'
                 }`}
                 title={showArchived ? 'Show active chats' : 'Show archived chats'}
                 aria-label="Archived chats"
@@ -640,11 +646,11 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
               value={chatSearch}
               onChange={(e) => setChatSearch(e.target.value)}
               placeholder="Search conversations..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#141414] border border-white/8 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#111938] border border-white/8 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6]"
             />
           </div>
           {showArchived && (
-            <p className="text-xs text-[#FF6A00] font-medium">Viewing archived conversations</p>
+            <p className="text-xs text-[#8B5CF6] font-medium">Viewing archived conversations</p>
           )}
         </div>
 
@@ -656,7 +662,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
               <button
                 type="button"
                 onClick={() => setShowCallHistory(false)}
-                className="text-xs text-[#FF6A00] hover:underline"
+                className="text-xs text-[#8B5CF6] hover:underline"
               >
                 Back to chats
               </button>
@@ -668,7 +674,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                 const isCaller = c.callerId === uid;
                 const name = isCaller ? c.calleeName : c.callerName;
                 return (
-                  <div key={c.id} className="bg-[#121212] border border-white/8 rounded-xl p-3 flex items-center justify-between gap-3">
+                  <div key={c.id} className="bg-[#0f1632] border border-white/8 rounded-xl p-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-white truncate">{name}</p>
                       <p className="text-xs text-zinc-500 capitalize">
@@ -677,7 +683,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                       </p>
                     </div>
                     {c.type === 'video' ? (
-                      <Video className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                      <Video className="w-4 h-4 text-[#8B5CF6] shrink-0" />
                     ) : (
                       <Phone className="w-4 h-4 text-zinc-400 shrink-0" />
                     )}
@@ -729,7 +735,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                       setShowMenu(false);
                     }}
                     className={`w-full flex items-center gap-3 p-3 rounded-xl text-left transition-colors ${
-                      isSelected ? 'bg-[#FF6A00]/14 border border-[#FF6A00]/30' : 'hover:bg-white/5 border border-transparent'
+                      isSelected ? 'bg-[#8B5CF6]/14 border border-[#8B5CF6]/30' : 'hover:bg-white/5 border border-transparent'
                     }`}
                   >
                     <Avatar
@@ -746,7 +752,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                             {peer?.displayName || 'Member'}
                           </span>
                           <UserBadges isVerified={peer?.isVerified} isPremium={peer?.isPremium} />
-                          {meta?.pinned && <Pin className="w-3 h-3 text-[#FF6A00] shrink-0" />}
+                          {meta?.pinned && <Pin className="w-3 h-3 text-[#8B5CF6] shrink-0" />}
                         </div>
                         <span className="text-[11px] text-zinc-500 shrink-0 tabular-nums">
                           {formatRelativeTime(c.lastMessageAt)}
@@ -755,7 +761,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                       <div className="flex items-center justify-between gap-2 mt-0.5">
                         <p className="text-xs text-zinc-400 truncate">
                           {peerMetas[c.id]?.isTyping ? (
-                            <span className="text-[#FF6A00]">Typing...</span>
+                            <span className="text-[#8B5CF6]">Typing...</span>
                           ) : (
                             c.lastMessageText || 'Say hello!'
                           )}
@@ -779,7 +785,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
       <section className={`${selectedChatId ? 'flex' : 'hidden md:flex'} flex-1 flex-col min-w-0`}>
         {!selectedChat || !selectedChatId ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3 wallpaper-ember-grid">
-            <div className="w-14 h-14 rounded-2xl bg-[#FF6A00]/15 text-[#FF6A00] flex items-center justify-center">
+            <div className="w-14 h-14 rounded-2xl bg-[#8B5CF6]/15 text-[#8B5CF6] flex items-center justify-center">
               <MessageCircle className="w-7 h-7" />
             </div>
             <h2 className="text-xl font-semibold text-white">Select a conversation</h2>
@@ -797,7 +803,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
         ) : (
           <>
             {/* Chat Header */}
-            <header className="h-16 px-4 bg-[#0b0b0b] border-b border-white/8 flex items-center justify-between gap-3 relative z-20">
+            <header className="h-16 px-4 bg-[#080c1d] border-b border-white/8 flex items-center justify-between gap-3 relative z-20">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
@@ -811,7 +817,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                   <button
                     type="button"
                     onClick={() => onViewProfile(activePeer)}
-                    className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6A00]"
+                    className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5CF6]"
                     aria-label={`Open @${activePeer.username}'s profile`}
                   >
                     <Avatar
@@ -843,7 +849,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                       <button
                         type="button"
                         onClick={() => onViewProfile?.(activePeer)}
-                        className="text-[#FF6A00] hover:underline truncate shrink-0 max-w-[160px]"
+                        className="text-[#8B5CF6] hover:underline truncate shrink-0 max-w-[160px]"
                         title={`View @${activePeer.username}'s profile`}
                       >
                         @{activePeer.username}
@@ -867,7 +873,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                     <button
                       type="button"
                       onClick={() => void startCall(activePeer, 'audio')}
-                      className="p-2 rounded-lg text-zinc-300 hover:text-[#FF6A00] hover:bg-white/5"
+                      className="p-2 rounded-lg text-zinc-300 hover:text-[#8B5CF6] hover:bg-white/5"
                       title="Audio call"
                       aria-label="Start audio call"
                     >
@@ -876,7 +882,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                     <button
                       type="button"
                       onClick={() => void startCall(activePeer, 'video')}
-                      className="p-2 rounded-lg text-zinc-300 hover:text-[#FF6A00] hover:bg-white/5"
+                      className="p-2 rounded-lg text-zinc-300 hover:text-[#8B5CF6] hover:bg-white/5"
                       title="Video call"
                       aria-label="Start video call"
                     >
@@ -903,7 +909,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                     <MoreVertical className="w-4 h-4" />
                   </button>
                   {showMenu && (
-                    <div className="absolute right-0 mt-2 w-60 bg-[#141414] border border-white/10 rounded-xl shadow-2xl p-1.5 space-y-0.5 text-sm z-30">
+                    <div className="absolute right-0 mt-2 w-60 bg-[#111938] border border-white/10 rounded-xl shadow-2xl p-1.5 space-y-0.5 text-sm z-30">
                       <button
                         type="button"
                         onClick={() => {
@@ -913,7 +919,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                         }}
                         className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-200 hover:bg-white/5 text-left"
                       >
-                        <CheckSquare className="w-4 h-4 text-[#FF6A00]" />
+                        <CheckSquare className="w-4 h-4 text-[#8B5CF6]" />
                         {selectMode ? 'Exit select mode' : 'Select messages'}
                       </button>
                       <button
@@ -951,7 +957,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                               }}
                               className={`text-[11px] px-2 py-1 rounded border text-left ${
                                 (activeMeta?.wallpaper || 'ember-grid') === w.id
-                                  ? 'border-[#FF6A00] text-white'
+                                  ? 'border-[#8B5CF6] text-white'
                                   : 'border-white/10 text-zinc-400'
                               }`}
                             >
@@ -986,7 +992,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
 
             {/* Message Search Bar */}
             {showMsgSearch && (
-              <div className="px-4 py-2 bg-[#101010] border-b border-white/8 flex items-center gap-2">
+              <div className="px-4 py-2 bg-[#0c132c] border-b border-white/8 flex items-center gap-2">
                 <Search className="w-4 h-4 text-zinc-500" />
                 <input
                   type="search"
@@ -1008,7 +1014,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
 
             {/* Multi-select Deletion Toolbar */}
             {selectMode && (
-              <div className="px-4 py-2.5 bg-[#1a110c] border-b border-[#FF6A00]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="px-4 py-2.5 bg-[#1a110c] border-b border-[#8B5CF6]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-white font-medium tabular-nums">
                   {selectedIds.size} selected
                 </span>
@@ -1041,9 +1047,9 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
 
             {/* Pinned Message Banner */}
             {pinnedMessages.length > 0 && !selectMode && (
-              <div className="px-4 py-2 bg-[#111111] border-b border-white/8 flex items-center justify-between gap-3 text-xs">
+              <div className="px-4 py-2 bg-[#0d132b] border-b border-white/8 flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Pin className="w-3.5 h-3.5 text-[#FF6A00] shrink-0" />
+                  <Pin className="w-3.5 h-3.5 text-[#8B5CF6] shrink-0" />
                   <span className="text-zinc-300 truncate">
                     Pinned: {pinnedMessages[pinnedMessages.length - 1].text || 'Attachment'}
                   </span>
@@ -1062,7 +1068,6 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                   const isMine = m.senderId === uid;
                   const isRead = m.readBy?.includes(activePeerId);
                   const isSelected = selectedIds.has(m.id);
-                  const reactionEntries = Object.values(m.reactions || {});
 
                   return (
                     <div
@@ -1074,7 +1079,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                           type="button"
                           onClick={() => toggleSelectMsg(m.id)}
                           className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 mb-2 ${
-                            isSelected ? 'bg-[#FF6A00] border-[#FF6A00] text-white' : 'border-white/25'
+                            isSelected ? 'bg-[#8B5CF6] border-[#8B5CF6] text-white' : 'border-white/25'
                           }`}
                           aria-label="Select message"
                         >
@@ -1087,10 +1092,10 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                           onClick={() => selectMode && toggleSelectMsg(m.id)}
                           className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed border ${
                             m.unsent
-                              ? 'bg-[#121212]/70 border-white/8 text-zinc-500 italic'
+                              ? 'bg-[#0f1632]/70 border-white/8 text-zinc-500 italic'
                               : isMine
-                              ? 'bg-gradient-to-br from-[#FF6A00] to-[#d84315] border-[#FF6A00]/40 text-white'
-                              : 'bg-[#161616] border-white/8 text-zinc-100'
+                              ? 'bg-gradient-to-br from-[#8B5CF6] to-[#5b21b6] border-[#8B5CF6]/40 text-white'
+                              : 'bg-[#141d3f] border-white/8 text-zinc-100'
                           }`}
                         >
                           {m.forwardedFrom && !m.unsent && (
@@ -1105,9 +1110,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                             </div>
                           )}
 
-                          {m.unsent ? (
-                            <span>Message unsent</span>
-                          ) : m.type === 'gift' && m.giftPayload ? (
+                          {m.type === 'gift' && m.giftPayload ? (
                             <div className="flex flex-col items-center gap-2 py-1 min-w-[160px] animate-gift-pop">
                               <GiftVisual
                                 imageKey={m.giftPayload.imageKey || 'gift_box'}
@@ -1150,39 +1153,24 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                         </div>
 
                         {/* Reactions */}
-                        {reactionEntries.length > 0 && (
-                          <div className="flex flex-wrap gap-1 px-1">
-                            {Array.from(new Set(reactionEntries)).map((emoji) => (
-                              <button
-                                key={emoji}
-                                type="button"
-                                onClick={() => void toggleMessageReaction(selectedChatId, m, uid, emoji)}
-                                className="px-1.5 py-0.5 rounded-md bg-[#181818] border border-white/10 text-xs"
-                              >
-                                {emoji} {reactionEntries.filter((x) => x === emoji).length}
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        <ReactionSummaryBar
+                          reactions={m.reactions}
+                          currentUid={uid}
+                          onToggle={(emoji) => void toggleMessageReaction(selectedChatId, m, uid, emoji)}
+                        />
 
                         {/* Hover Actions */}
-                        {!selectMode && !m.unsent && (
+                        {!selectMode && (
                           <div className={`flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ${isMine ? 'justify-end' : 'justify-start'}`}>
-                            {REACTIONS.slice(0, 3).map((em) => (
-                              <button
-                                key={em}
-                                type="button"
-                                onClick={() => void toggleMessageReaction(selectedChatId, m, uid, em)}
-                                className="w-6 h-6 rounded-md bg-[#151515] hover:bg-white/10 text-xs flex items-center justify-center"
-                                aria-label={`React ${em}`}
-                              >
-                                {em}
-                              </button>
-                            ))}
+                            <QuickReactionTrigger
+                              quickEmojis={REACTIONS.slice(0, 4)}
+                              onReact={(em) => void toggleMessageReaction(selectedChatId, m, uid, em)}
+                              align={isMine ? 'right' : 'left'}
+                            />
                             <button
                               type="button"
                               onClick={() => setReplyTo(m)}
-                              className="p-1 rounded-md bg-[#151515] hover:bg-white/10 text-zinc-400 hover:text-white"
+                              className="p-1 rounded-md bg-[#11172f] hover:bg-purple-500/25 text-zinc-400 hover:text-white"
                               title="Reply"
                             >
                               <CornerUpLeft className="w-3.5 h-3.5" />
@@ -1190,7 +1178,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                             <button
                               type="button"
                               onClick={() => setActiveMsgMenu(activeMsgMenu === m.id ? null : m.id)}
-                              className="p-1 rounded-md bg-[#151515] hover:bg-white/10 text-zinc-400 hover:text-white"
+                              className="p-1 rounded-md bg-[#11172f] hover:bg-purple-500/25 text-zinc-400 hover:text-white"
                               title="More actions"
                             >
                               <MoreVertical className="w-3.5 h-3.5" />
@@ -1199,7 +1187,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                         )}
 
                         {activeMsgMenu === m.id && (
-                          <div className="absolute z-30 top-full mt-1 right-0 w-44 bg-[#141414] border border-white/10 rounded-xl shadow-2xl p-1 text-xs space-y-0.5">
+                          <div className="absolute z-30 top-full mt-1 right-0 w-44 bg-[#111938] border border-white/10 rounded-xl shadow-2xl p-1 text-xs space-y-0.5">
                             <button
                               type="button"
                               onClick={() => { setForwardingMsg(m); setActiveMsgMenu(null); }}
@@ -1236,11 +1224,16 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                             {isMine && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  void unsendMessageForEveryone(selectedChatId, m.id);
+                                onClick={async () => {
                                   setActiveMsgMenu(null);
+                                  try {
+                                    await unsendMessageForEveryone(selectedChatId, m.id, activePeerId);
+                                    showToast('Message removed for everyone.', 'info');
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
                                 }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[#FF4D4D] hover:bg-[#FF3030]/10"
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10"
                               >
                                 <Undo2 className="w-3.5 h-3.5" /> Unsend for everyone
                               </button>
@@ -1257,7 +1250,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
 
             {/* Reply / Edit Context Bar */}
             {(replyTo || editingMsg) && (
-              <div className="px-4 py-2 bg-[#121212] border-t border-white/8 flex items-center justify-between gap-3 text-xs">
+              <div className="px-4 py-2 bg-[#0f1632] border-t border-white/8 flex items-center justify-between gap-3 text-xs">
                 <span className="text-zinc-300 truncate">
                   {editingMsg ? `Editing: ${editingMsg.text}` : `Replying to: ${replyTo?.text || 'Attachment'}`}
                 </span>
@@ -1273,26 +1266,31 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
 
             {/* Emoji Picker */}
             {showEmojiPicker && (
-              <div className="px-4 py-2 bg-[#121212] border-t border-white/8 flex flex-wrap gap-2">
+              <div className="relative px-4 py-1.5 bg-[#0d1124] border-t border-white/8 flex items-center gap-1.5 flex-wrap">
                 {QUICK_EMOJIS.map((em) => (
                   <button
                     key={em}
                     type="button"
                     onClick={() => setDraft((d) => d + em)}
-                    className="w-8 h-8 rounded-lg hover:bg-white/10 text-lg flex items-center justify-center"
+                    className="w-8 h-8 rounded-lg hover:bg-purple-500/20 text-lg flex items-center justify-center"
                   >
                     {em}
                   </button>
                 ))}
+                <EmojiPickerPopover
+                  onSelect={(em) => setDraft((d) => d + em)}
+                  onClose={() => setShowEmojiPicker(false)}
+                  align="left"
+                />
               </div>
             )}
 
             {/* Composer Upload Progress */}
             {uploading && uploadProgress !== null && (
-              <div className="px-4 py-2 bg-[#121212] border-t border-white/8 space-y-1">
+              <div className="px-4 py-2 bg-[#0f1632] border-t border-white/8 space-y-1">
                 <div className="flex items-center justify-between text-[11px] text-zinc-400">
                   <span>Uploading attachment...</span>
-                  <span className="font-mono tabular-nums text-[#FF6A00]">{uploadProgress}%</span>
+                  <span className="font-mono tabular-nums text-[#8B5CF6]">{uploadProgress}%</span>
                 </div>
                 <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
                   <div
@@ -1304,7 +1302,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
             )}
 
             {/* Composer */}
-            <form onSubmit={handleSend} className="p-3 bg-[#0b0b0b] border-t border-white/8 flex items-center gap-2">
+            <form onSubmit={handleSend} className="p-3 bg-[#080c1d] border-t border-white/8 flex items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1325,7 +1323,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
               <button
                 type="button"
                 onClick={() => setShowEmojiPicker((v) => !v)}
-                className="p-2.5 rounded-xl text-zinc-400 hover:text-[#FF6A00] hover:bg-white/5"
+                className="p-2.5 rounded-xl text-zinc-400 hover:text-[#8B5CF6] hover:bg-white/5"
                 aria-label="Emoji picker"
               >
                 <Smile className="w-4 h-4" />
@@ -1336,7 +1334,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
                 onChange={(e) => handleTypingChange(e.target.value)}
                 placeholder={uploading ? `Uploading${uploadProgress !== null ? ` ${uploadProgress}%` : ''}...` : 'Write a message...'}
                 maxLength={4000}
-                className="flex-1 px-4 py-2.5 rounded-xl bg-[#151515] border border-white/8 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
+                className="flex-1 px-4 py-2.5 rounded-xl bg-[#121b3b] border border-white/8 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6]"
               />
               {draft.trim() ? (
                 <button
@@ -1367,7 +1365,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
       {/* New Chat Modal */}
       {showNewChat && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-5 space-y-4 max-h-[80vh] flex flex-col">
+          <div className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-5 space-y-4 max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">New Conversation</h2>
               <button type="button" onClick={() => setShowNewChat(false)} className="text-zinc-400 hover:text-white">
@@ -1419,7 +1417,7 @@ export function ChatsPage({ initialChatId, initialPeerUid, onClearInitial, onVie
       {/* Forward Modal */}
       {forwardingMsg && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-5 space-y-4 max-h-[80vh] flex flex-col">
+          <div className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-5 space-y-4 max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">Forward Message</h2>
               <button type="button" onClick={() => setForwardingMsg(null)} className="text-zinc-400 hover:text-white">

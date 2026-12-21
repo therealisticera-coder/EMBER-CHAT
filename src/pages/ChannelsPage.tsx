@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   collection,
   limit,
@@ -12,6 +12,7 @@ import {
   BarChart2,
   Lock,
   Megaphone,
+  Paperclip,
   Pin,
   Plus,
   Send,
@@ -19,15 +20,19 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../firebase/config';
+import { ChatAttachment } from '../components/ChatAttachment';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { QuickReactionTrigger, ReactionSummaryBar } from '../components/EmojiReactionPicker';
 import { PollCard } from '../components/PollCard';
 import { PollCreatorModal } from '../components/PollCreatorModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { uploadChatAttachment } from '../services/chat';
 import {
   createChannel,
   createChannelPoll,
   deleteChannel,
+  deleteChannelPost,
   joinChannel,
   leaveChannel,
   publishChannelPost,
@@ -36,7 +41,8 @@ import {
   voteChannelPoll,
 } from '../services/groupsChannels';
 import type { ChannelPost, ChannelRecord, ChannelSubscriber } from '../types';
-import { extractErrorMessage, formatRelativeTime } from '../utils/format';
+import { ATTACHMENT_ACCEPT } from '../utils/attachments';
+import { extractErrorMessage, formatRelativeTime, safeUrl } from '../utils/format';
 
 export function ChannelsPage() {
   const { profile, authReady } = useAuth();
@@ -48,6 +54,9 @@ export function ChannelsPage() {
   const [posts, setPosts] = useState<ChannelPost[]>([]);
   const [subs, setSubs] = useState<ChannelSubscriber[]>([]);
   const [postText, setPostText] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
@@ -131,9 +140,44 @@ export function ChannelsPage() {
     }
   };
 
+  const handleChannelAttachment = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !profile || !selectedId) return;
+    setUploading(true);
+    setUploadProgress(0);
+    try {
+      const uploaded = await uploadChatAttachment({
+        scope: 'channel',
+        contextId: selectedId,
+        file,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
+      await publishChannelPost({
+        channelId: selectedId,
+        author: profile,
+        text: postText.trim(),
+        type: uploaded.category,
+        mediaUrl: uploaded.url,
+        fileName: uploaded.fileName,
+        fileSize: uploaded.fileSize,
+        fileType: uploaded.fileType,
+        mediaPublicId: uploaded.publicId,
+        mediaResourceType: uploaded.resourceType,
+      });
+      setPostText('');
+      showToast(`Attachment "${uploaded.fileName}" published.`, 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
+    }
+  };
+
   return (
-    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#080808] overflow-hidden">
-      <aside className={`${selectedId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 border-r border-white/8 bg-[#0b0b0b]`}>
+    <div className="h-[calc(100vh-3.25rem-3.75rem)] lg:h-screen flex bg-[#050711] overflow-hidden">
+      <aside className={`${selectedId ? 'hidden md:flex' : 'flex'} flex-col w-full md:w-80 border-r border-white/8 bg-[#080c1d]`}>
         <div className="p-4 border-b border-white/8 flex items-center justify-between">
           <h1 className="text-xl font-bold text-white">Channels</h1>
           <button
@@ -166,7 +210,7 @@ export function ChannelsPage() {
                 type="button"
                 onClick={() => setSelectedId(c.id)}
                 className={`w-full p-3 rounded-xl text-left flex items-center justify-between gap-2 transition-colors ${
-                  selectedId === c.id ? 'bg-[#FF6A00]/15 border border-[#FF6A00]/30' : 'hover:bg-white/5 border border-transparent'
+                  selectedId === c.id ? 'bg-[#8B5CF6]/15 border border-[#8B5CF6]/30' : 'hover:bg-white/5 border border-transparent'
                 }`}
               >
                 <div className="min-w-0">
@@ -178,7 +222,7 @@ export function ChannelsPage() {
                     @{c.username} · {c.subscriberCount} subscribers
                   </p>
                 </div>
-                <Megaphone className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                <Megaphone className="w-4 h-4 text-[#8B5CF6] shrink-0" />
               </button>
             ))
           )}
@@ -196,7 +240,7 @@ export function ChannelsPage() {
           </div>
         ) : (
           <>
-            <header className="px-4 py-3 bg-[#0b0b0b] border-b border-white/8 flex items-center justify-between gap-3">
+            <header className="px-4 py-3 bg-[#080c1d] border-b border-white/8 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button type="button" onClick={() => setSelectedId(null)} className="md:hidden text-zinc-300">
                   <ArrowLeft className="w-5 h-5" />
@@ -247,7 +291,7 @@ export function ChannelsPage() {
               )}
 
               {isAdmin && (
-                <form onSubmit={handlePublish} className="bg-[#111111] border border-white/10 rounded-2xl p-4 space-y-3 max-w-2xl">
+                <form onSubmit={handlePublish} className="bg-[#0d132b] border border-white/10 rounded-2xl p-4 space-y-3 max-w-2xl">
                   <textarea
                     rows={3}
                     value={postText}
@@ -256,18 +300,48 @@ export function ChannelsPage() {
                     maxLength={4000}
                     className="w-full bg-transparent text-sm text-white placeholder-zinc-500 resize-none focus:outline-none"
                   />
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowPollModal(true)}
-                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
-                    >
-                      <BarChart2 className="w-3.5 h-3.5 text-[#FF6A00]" />
-                      Create Poll
-                    </button>
+                  {uploading && uploadProgress !== null && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Uploading attachment...</span>
+                        <span className="font-mono tabular-nums text-purple-400">{uploadProgress}%</span>
+                      </div>
+                      <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full ember-gradient transition-all duration-150" style={{ width: `${uploadProgress}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept={ATTACHMENT_ACCEPT}
+                        onChange={handleChannelAttachment}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="px-3 py-2 rounded-xl bg-white/5 hover:bg-purple-500/20 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-40"
+                        title="Attach image, video, audio, PDF, or document"
+                      >
+                        <Paperclip className="w-3.5 h-3.5 text-purple-400" />
+                        Attach
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowPollModal(true)}
+                        className="px-3 py-2 rounded-xl bg-white/5 hover:bg-purple-500/20 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5"
+                      >
+                        <BarChart2 className="w-3.5 h-3.5 text-purple-400" />
+                        Create Poll
+                      </button>
+                    </div>
                     <button
                       type="submit"
-                      disabled={!postText.trim()}
+                      disabled={!postText.trim() || uploading}
                       className="px-4 py-2 rounded-xl ember-gradient text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-40"
                     >
                       <Send className="w-3.5 h-3.5" />
@@ -282,16 +356,16 @@ export function ChannelsPage() {
                   <p className="text-sm text-zinc-500">No posts published yet.</p>
                 ) : (
                   posts.map((p) => {
-                    const reactionVals = Object.values(p.reactions || {});
+                    const canDeletePost = isAdmin || p.authorId === uid;
                     return (
                       <article
                         key={p.id}
-                        className="bg-[#111111] border border-white/8 rounded-2xl p-5 space-y-3"
+                        className="bg-[#0d132b] border border-white/8 rounded-2xl p-5 space-y-3"
                       >
                         <div className="flex items-center justify-between text-xs text-zinc-500">
                           <span className="font-medium text-zinc-300">{p.authorName}</span>
                           <span className="flex items-center gap-2">
-                            {p.pinned && <Pin className="w-3 h-3 text-[#FF6A00]" />}
+                            {p.pinned && <Pin className="w-3 h-3 text-purple-400" />}
                             {formatRelativeTime(p.createdAt)}
                           </span>
                         </div>
@@ -305,34 +379,58 @@ export function ChannelsPage() {
                               await voteChannelPoll(activeChannel.id, p.id, profile, optionIds);
                             }}
                           />
+                        ) : (p.type === 'image' || p.type === 'video' || p.type === 'voice' || p.type === 'document') && safeUrl(p.mediaUrl) ? (
+                          <ChatAttachment
+                            type={p.type}
+                            mediaUrl={p.mediaUrl}
+                            fileName={p.fileName}
+                            fileSize={p.fileSize}
+                            fileType={p.fileType}
+                            resourceType={p.mediaResourceType}
+                            caption={p.text}
+                            isMine={false}
+                          />
                         ) : (
                           <p className="text-sm text-zinc-100 whitespace-pre-wrap leading-relaxed">{p.text}</p>
                         )}
-                        <div className="flex items-center justify-between pt-2 border-t border-white/6">
-                          <div className="flex items-center gap-2">
-                            {['🔥', '❤️', '👏'].map((em) => {
-                              const count = reactionVals.filter((x) => x === em).length;
-                              return (
-                                <button
-                                  key={em}
-                                  type="button"
-                                  onClick={() => void toggleChannelPostReaction(activeChannel.id, p, uid, em)}
-                                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-200 tabular-nums"
-                                >
-                                  {em} {count > 0 ? count : ''}
-                                </button>
-                              );
-                            })}
+                        <ReactionSummaryBar
+                          reactions={p.reactions}
+                          currentUid={uid}
+                          onToggle={(em) => void toggleChannelPostReaction(activeChannel.id, p, uid, em)}
+                        />
+                        <div className="flex items-center justify-between pt-2 border-t border-white/6 gap-2 flex-wrap">
+                          <QuickReactionTrigger
+                            quickEmojis={['🔥', '❤️', '👏', '😂']}
+                            onReact={(em) => void toggleChannelPostReaction(activeChannel.id, p, uid, em)}
+                            align="left"
+                          />
+                          <div className="flex items-center gap-3">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => void toggleChannelPostPin(activeChannel.id, p)}
+                                className="text-xs text-zinc-400 hover:text-purple-400"
+                              >
+                                {p.pinned ? 'Unpin' : 'Pin'}
+                              </button>
+                            )}
+                            {canDeletePost && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteChannelPost(activeChannel.id, p.id);
+                                    showToast('Post deleted.', 'info');
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                }}
+                                className="text-xs text-zinc-400 hover:text-rose-400 inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" /> Delete
+                              </button>
+                            )}
                           </div>
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => void toggleChannelPostPin(activeChannel.id, p)}
-                              className="text-xs text-zinc-400 hover:text-[#FF6A00]"
-                            >
-                              {p.pinned ? 'Unpin' : 'Pin'}
-                            </button>
-                          )}
                         </div>
                       </article>
                     );
@@ -346,7 +444,7 @@ export function ChannelsPage() {
 
       {showCreate && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleCreate} className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4">
+          <form onSubmit={handleCreate} className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">Create Channel</h2>
               <button type="button" onClick={() => setShowCreate(false)} className="text-zinc-400 hover:text-white">
@@ -360,7 +458,7 @@ export function ChannelsPage() {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Channel name"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             />
             <input
               type="text"
@@ -369,7 +467,7 @@ export function ChannelsPage() {
               value={newHandle}
               onChange={(e) => setNewHandle(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
               placeholder="unique_channel_handle"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             />
             <textarea
               rows={3}
@@ -377,14 +475,14 @@ export function ChannelsPage() {
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               placeholder="Channel description..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
             />
             <label className="flex items-center gap-2 text-xs text-zinc-300">
               <input
                 type="checkbox"
                 checked={isPrivate}
                 onChange={(e) => setIsPrivate(e.target.checked)}
-                className="accent-[#FF6A00]"
+                className="accent-[#8B5CF6]"
               />
               Private channel (visible only to you and invited admins)
             </label>

@@ -509,13 +509,24 @@ service cloud.firestore {
 
     function isValidChannelPost(data) {
       return data.keys().hasAll(['id', 'channelId', 'authorId', 'authorName', 'text', 'mediaUrl', 'pinned', 'reactions', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'channelId', 'authorId', 'authorName', 'text', 'mediaUrl', 'pinned', 'reactions', 'poll', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'channelId', 'authorId', 'authorName', 'type', 'text', 'mediaUrl',
+          'fileName', 'fileSize', 'fileType', 'mediaPublicId', 'mediaResourceType',
+          'pinned', 'reactions', 'poll', 'createdAt', 'updatedAt'
+        ]) &&
         isValidId(data.id) &&
         isValidId(data.channelId) &&
         isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() <= 60 &&
-        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        (!('type' in data) || data.type in ['text', 'emoji', 'image', 'video', 'voice', 'document', 'poll']) &&
+        data.text is string && data.text.size() <= 4000 &&
+        (data.text.size() >= 1 || data.mediaUrl.size() >= 1) &&
         isValidUrl(data.mediaUrl) &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 180)) &&
+        (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 30000000)) &&
+        (!('fileType' in data) || (data.fileType is string && data.fileType.size() <= 120)) &&
+        (!('mediaPublicId' in data) || (data.mediaPublicId is string && data.mediaPublicId.size() <= 300)) &&
+        (!('mediaResourceType' in data) || data.mediaResourceType in ['', 'image', 'video', 'raw']) &&
         data.pinned is bool &&
         data.reactions is map && data.reactions.size() <= 100 &&
         (!('poll' in data) || isValidPoll(data.poll)) &&
@@ -780,7 +791,8 @@ service cloud.firestore {
           (notSuspended() && incoming().type == 'gift_sent' && incoming().userId == request.auth.uid && incoming().direction == 'debit') ||
           (notSuspended() && incoming().type == 'gift_received' && incoming().counterpartyId == request.auth.uid && incoming().direction == 'credit')
         );
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isAdmin();
     }
 
     match /starPurchaseRequests/{reqId} {
@@ -908,7 +920,10 @@ service cloud.firestore {
           incoming().participants == existing().participants &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (incoming().lastMessageSenderId == request.auth.uid || incoming().lastMessageSenderId == existing().lastMessageSenderId) &&
+          (incoming().lastMessageSenderId == request.auth.uid ||
+           incoming().lastMessageSenderId == existing().lastMessageSenderId ||
+           incoming().lastMessageSenderId in existing().participants ||
+           incoming().lastMessageSenderId == '') &&
           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])
         ) || isAdmin()
       );
@@ -968,7 +983,10 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'pinned', 'deletedFor', 'readBy', 'deliveredTo', 'updatedAt'])
           ) || isAdmin()
         );
-        allow delete: if isAdmin();
+        allow delete: if isVerified() && (
+          (isChatParticipant(chatId) && existing().senderId == request.auth.uid) ||
+          isAdmin()
+        );
       }
     }
 
@@ -1048,7 +1066,9 @@ service cloud.firestore {
           isGroupAdmin(groupId) ||
           isAdmin()
         );
-        allow delete: if isGroupAdmin(groupId) || isAdmin();
+        allow delete: if (isVerified() && isGroupMember(groupId) && existing().senderId == request.auth.uid) ||
+          isGroupAdmin(groupId) ||
+          isAdmin();
 
         match /pollVotes/{voteUid} {
           allow get: if isSignedIn() && isValidId(voteUid) && (
@@ -1138,7 +1158,9 @@ service cloud.firestore {
             (isChannelAdmin(channelId) && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'pinned', 'updatedAt'])) ||
             isAdmin()
           );
-        allow delete: if isChannelAdmin(channelId) || isAdmin();
+        allow delete: if (isVerified() && existing().authorId == request.auth.uid) ||
+          isChannelAdmin(channelId) ||
+          isAdmin();
 
         match /pollVotes/{voteUid} {
           allow get: if isSignedIn() && isValidId(voteUid) && (

@@ -60,7 +60,7 @@ interface ProfilePageProps {
 
 const THEME_OPTIONS: { id: ThemeId; label: string; className: string }[] = [
   { id: 'obsidian', label: 'Obsidian', className: 'from-zinc-900 to-[#0d0d0d]' },
-  { id: 'ember', label: 'Ember Glow', className: 'from-[#FF6A00]/30 via-[#1a0f0a] to-[#0d0d0d]' },
+  { id: 'ember', label: 'Ember Glow', className: 'from-[#8B5CF6]/30 via-[#1a0f0a] to-[#0d0d0d]' },
   { id: 'crimson', label: 'Crimson Pulse', className: 'from-[#FF3030]/28 via-[#190909] to-[#0d0d0d]' },
   { id: 'midnight', label: 'Midnight Blue', className: 'from-[#3B9EFF]/25 via-[#09131e] to-[#0d0d0d]' },
   { id: 'solar', label: 'Solar Amber', className: 'from-amber-500/25 via-[#1c1408] to-[#0d0d0d]' },
@@ -442,7 +442,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                   </span>
                 )}
                 {activeTarget.isPremium && (
-                  <span className="inline-flex items-center gap-1 text-[#FF6A00]">
+                  <span className="inline-flex items-center gap-1 text-[#8B5CF6]">
                     <Flame className="w-3.5 h-3.5" />
                     EMBER PREMIUM
                   </span>
@@ -470,7 +470,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                   onClick={() => void handleFollowToggle()}
                   className={`px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 transition-colors ${
                     !outgoingFollow
-                      ? 'bg-[#FF6A00]/15 hover:bg-[#FF6A00]/25 text-[#FF6A00]'
+                      ? 'bg-[#8B5CF6]/15 hover:bg-[#8B5CF6]/25 text-[#8B5CF6]'
                       : outgoingFollow.status === 'pending'
                       ? 'bg-white/10 hover:bg-white/15 text-zinc-200'
                       : 'bg-white/10 hover:bg-white/15 text-white'
@@ -588,19 +588,19 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       {isMe && editing && (
         <form
           onSubmit={handleSave}
-          className="bg-[#111111] border border-white/10 rounded-2xl p-6 space-y-5"
+          className="bg-[#0d132b] border border-white/10 rounded-2xl p-6 space-y-5"
         >
           <h2 className="text-lg font-semibold text-white">Edit Profile</h2>
 
           {/* Profile Picture Gallery Upload */}
-          <div className="p-4 rounded-xl bg-[#0a0a0a] border border-white/10 space-y-3">
+          <div className="p-4 rounded-xl bg-[#080d1e] border border-white/10 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="relative shrink-0">
                 {avatarPreviewUrl ? (
                   <img
                     src={avatarPreviewUrl}
                     alt="Selected profile preview"
-                    className="w-20 h-20 rounded-full object-cover border-2 border-[#FF6A00]"
+                    className="w-20 h-20 rounded-full object-cover border-2 border-[#8B5CF6]"
                   />
                 ) : removeCurrentAvatar ? (
                   <Avatar src="" name={displayName || myProfile?.displayName || 'User'} size="xl" />
@@ -636,7 +636,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                     onClick={() => avatarInputRef.current?.click()}
                     className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-white inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    <Camera className="w-3.5 h-3.5 text-[#FF6A00]" />
+                    <Camera className="w-3.5 h-3.5 text-[#8B5CF6]" />
                     {avatarFile
                       ? 'Choose Different Photo'
                       : myProfile?.photoURL && !removeCurrentAvatar
@@ -695,7 +695,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] text-zinc-400">
                   <span>Uploading profile picture...</span>
-                  <span className="font-mono tabular-nums text-[#FF6A00]">{uploadProgress}%</span>
+                  <span className="font-mono tabular-nums text-[#8B5CF6]">{uploadProgress}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                   <div
@@ -724,7 +724,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
               maxLength={60}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             />
           </div>
 
@@ -738,7 +738,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
               maxLength={300}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
             />
           </div>
 
@@ -751,7 +751,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                   type="button"
                   onClick={() => setTheme(t.id)}
                   className={`p-2.5 rounded-xl border text-xs font-medium transition-colors bg-gradient-to-br ${t.className} ${
-                    theme === t.id ? 'border-[#FF6A00] text-white' : 'border-white/10 text-zinc-300'
+                    theme === t.id ? 'border-[#8B5CF6] text-white' : 'border-white/10 text-zinc-300'
                   }`}
                 >
                   {t.label}
@@ -796,7 +796,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-white">Received Gifts Showcase</h2>
         {gifts.length === 0 ? (
-          <div className="bg-[#111111] border border-white/8 rounded-2xl p-8 text-center space-y-2">
+          <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center space-y-2">
             <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
             <p className="text-sm text-zinc-300">No gifts showcased yet</p>
             <p className="text-xs text-zinc-500">Collectible gifts sent via Stars &amp; Gifts appear here.</p>
@@ -806,7 +806,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
             {gifts.map((g) => (
               <div
                 key={g.id}
-                className="group bg-[#111111] border border-white/8 rounded-2xl overflow-hidden flex flex-col"
+                className="group bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden flex flex-col"
               >
                 <GiftVisual
                   imageKey={g.imageKey}
@@ -831,7 +831,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-white">Public Channels</h2>
         {channels.length === 0 ? (
-          <p className="text-xs text-zinc-500 bg-[#111111] border border-white/8 rounded-xl p-5">
+          <p className="text-xs text-zinc-500 bg-[#0d132b] border border-white/8 rounded-xl p-5">
             No public channels published by @{activeTarget.username}.
           </p>
         ) : (
@@ -839,7 +839,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
             {channels.map((c) => (
               <div
                 key={c.id}
-                className="bg-[#111111] border border-white/8 rounded-xl p-4 flex items-center justify-between gap-3"
+                className="bg-[#0d132b] border border-white/8 rounded-xl p-4 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-white truncate">{c.name}</p>
@@ -847,7 +847,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                     @{c.username} · {c.subscriberCount} subscribers
                   </p>
                 </div>
-                <Megaphone className="w-4 h-4 text-[#FF6A00] shrink-0" />
+                <Megaphone className="w-4 h-4 text-[#8B5CF6] shrink-0" />
               </div>
             ))}
           </div>
@@ -859,7 +859,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleReport}
-            className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold text-white">Report @{activeTarget.username}</h3>
@@ -879,7 +879,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                 id="rep-reason"
                 value={reportReason}
                 onChange={(e) => setReportReason(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
               >
                 <option>Harassment or abuse</option>
                 <option>Spam or scam</option>
@@ -899,7 +899,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                 value={reportDetails}
                 onChange={(e) => setReportDetails(e.target.value)}
                 placeholder="Describe what happened..."
-                className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+                className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
               />
             </div>
             <div className="flex justify-end gap-2">

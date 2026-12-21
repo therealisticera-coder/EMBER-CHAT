@@ -24,12 +24,7 @@ import type {
 } from '../types';
 import { DEFAULT_GIFT_CATALOG } from '../utils/giftCatalog';
 import { randomId, safeUrl } from '../utils/format';
-import {
-  sanitizeFileName,
-  uploadWithProgress,
-  validateImageFile,
-  validateProofFile,
-} from '../utils/storageUpload';
+import { validateImageFile } from '../utils/storageUpload';
 import { ensureDirectChat, sendChatMessage } from './chat';
 import { createNotification } from './notifications';
 
@@ -385,17 +380,6 @@ export async function sendGiftTransaction(params: {
 
 // --- STAR PURCHASE REQUESTS ---
 
-export async function uploadStarProof(
-  uid: string,
-  file: File,
-  onProgress?: (percent: number) => void
-): Promise<string> {
-  const mime = validateProofFile(file, 10 * 1024 * 1024);
-  const safeName = sanitizeFileName(file.name, 80);
-  const path = `starProofs/${uid}/${Date.now()}_${safeName}`;
-  return uploadWithProgress(path, file, mime, onProgress);
-}
-
 export async function adjustUserStars(params: {
   adminUid: string;
   target: UserProfile;
@@ -501,20 +485,24 @@ export async function submitStarPurchaseRequest(params: {
     throw new Error('Enter a valid Star amount between 1 and 10,000,000.');
   }
   const reqId = randomId('sreq');
-  const cleanProofUrl = params.proofUrl?.trim() ? safeUrl(params.proofUrl.trim()) : '';
+  const rawPhoto = params.user.photoURL ? safeUrl(params.user.photoURL) : '';
+  const validPhoto =
+    rawPhoto.startsWith('https://') || rawPhoto.startsWith('http://') ? rawPhoto : '';
+  const safeUsername = (params.user.username || 'user').trim().slice(0, 30) || 'user';
+  const safeDisplayName = (params.user.displayName || safeUsername).trim().slice(0, 60) || safeUsername;
 
   try {
     await setDoc(doc(db, 'starPurchaseRequests', reqId), {
       id: reqId,
       userId: params.user.uid,
-      username: params.user.username.slice(0, 30),
-      displayName: params.user.displayName.slice(0, 60),
-      photoURL: params.user.photoURL ? safeUrl(params.user.photoURL) : '',
+      username: safeUsername,
+      displayName: safeDisplayName,
+      photoURL: validPhoto,
       requestedAmount: amount,
       approvedAmount: 0,
-      note: params.note.trim().slice(0, 500),
-      proofUrl: cleanProofUrl,
-      proofFileName: (params.proofFileName || '').slice(0, 180),
+      note: (params.note || '').trim().slice(0, 500),
+      proofUrl: '',
+      proofFileName: '',
       status: 'pending',
       reviewedBy: '',
       reviewNote: '',

@@ -61,8 +61,8 @@ function EmberApp() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#080808] flex flex-col items-center justify-center gap-4">
-        <div className="w-10 h-10 rounded-full border-2 border-[#FF6A00]/25 border-t-[#FF6A00] animate-spin" />
+      <div className="min-h-screen bg-[#050711] flex flex-col items-center justify-center gap-4">
+        <div className="w-10 h-10 rounded-full border-2 border-[#8B5CF6]/25 border-t-[#8B5CF6] animate-spin" />
         <p className="text-xs text-zinc-500 tracking-wide">Loading EMBER CHAT...</p>
       </div>
     );
@@ -74,8 +74,8 @@ function EmberApp() {
 
   if (profile.isSuspended) {
     return (
-      <div className="min-h-screen bg-[#080808] flex items-center justify-center p-6 text-center">
-        <div className="max-w-md bg-[#111111] border border-[#FF3030]/35 rounded-2xl p-8 space-y-4">
+      <div className="min-h-screen bg-[#050711] flex items-center justify-center p-6 text-center">
+        <div className="max-w-md bg-[#0d132b] border border-[#FF3030]/35 rounded-2xl p-8 space-y-4">
           <h1 className="text-xl font-bold text-white">Account Removed</h1>
           <p className="text-sm text-zinc-400">
             This account has been temporarily removed from EMBER CHAT by @TEAMEMBER.

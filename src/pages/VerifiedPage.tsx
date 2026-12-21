@@ -66,7 +66,7 @@ export function VerifiedPage() {
 
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-      <section className="rounded-2xl border border-[#3B9EFF]/35 bg-gradient-to-br from-[#3B9EFF]/18 via-[#0c141d] to-[#0b0b0b] p-8 space-y-4">
+      <section className="rounded-2xl border border-[#3B9EFF]/35 bg-gradient-to-br from-[#3B9EFF]/18 via-[#0c141d] to-[#080c1d] p-8 space-y-4">
         <div className="w-12 h-12 rounded-2xl bg-[#3B9EFF] text-white flex items-center justify-center shadow-[0_0_24px_-6px_rgba(59,158,255,0.6)]">
           <BadgeCheck className="w-6 h-6" />
         </div>
@@ -82,7 +82,7 @@ export function VerifiedPage() {
         </div>
       </section>
 
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-lg font-semibold text-white">Verification Benefits</h2>
         <ul className="space-y-2.5">
           {VERIFIED_FEATURES.map((item) => (
@@ -94,7 +94,7 @@ export function VerifiedPage() {
         </ul>
       </section>
 
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-lg font-semibold text-white">Verification Status</h2>
         {profile?.isVerified ? (
           <div className="rounded-xl bg-[#3B9EFF]/12 border border-[#3B9EFF]/35 p-4 text-sm text-white flex items-center gap-3">
@@ -135,7 +135,7 @@ export function VerifiedPage() {
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Share why your account should receive TEAM EMBER verification..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
                 />
                 <button
                   type="submit"

@@ -50,11 +50,11 @@ export function Avatar({ src, name = 'User', size = 'md', online = false, showOn
           alt={name}
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className={`${SIZE_MAP[size]} rounded-full object-cover bg-[#181818] border border-white/10`}
+          className={`${SIZE_MAP[size]} rounded-full object-cover bg-[#162145] border border-white/10`}
         />
       ) : (
         <div
-          className={`${SIZE_MAP[size]} rounded-full bg-gradient-to-br from-[#FF6A00]/25 via-[#1f1612] to-[#FF3030]/20 border border-white/10 flex items-center justify-center font-semibold text-white select-none`}
+          className={`${SIZE_MAP[size]} rounded-full bg-gradient-to-br from-[#8B5CF6]/25 via-[#1f1612] to-[#FF3030]/20 border border-white/10 flex items-center justify-center font-semibold text-white select-none`}
           aria-label={name}
         >
           {initials}
@@ -63,7 +63,7 @@ export function Avatar({ src, name = 'User', size = 'md', online = false, showOn
       {showOnline && online && (
         <span
           title="Online"
-          className={`${DOT_MAP[size]} absolute bottom-0 right-0 rounded-full bg-emerald-500 border-2 border-[#080808]`}
+          className={`${DOT_MAP[size]} absolute bottom-0 right-0 rounded-full bg-emerald-500 border-2 border-[#050711]`}
         />
       )}
     </div>
@@ -88,7 +88,7 @@ export function UserBadges({ isVerified, isPremium, size = 'sm' }: UserBadgesPro
       )}
       {isPremium && (
         <span title="EMBER PREMIUM">
-          <Flame className={`${dim} text-[#FF6A00] fill-[#FF6A00]/25`} />
+          <Flame className={`${dim} text-[#8B5CF6] fill-[#8B5CF6]/25`} />
         </span>
       )}
     </span>

@@ -141,9 +141,9 @@ export function SettingsPage() {
       </div>
 
       {/* Account */}
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-[#FF6A00]" />
+          <KeyRound className="w-4 h-4 text-[#8B5CF6]" />
           Account
         </h2>
         <div className="grid sm:grid-cols-2 gap-4 text-sm">
@@ -174,9 +174,9 @@ export function SettingsPage() {
       </section>
 
       {/* Privacy */}
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <Shield className="w-4 h-4 text-[#FF6A00]" />
+          <Shield className="w-4 h-4 text-[#8B5CF6]" />
           Privacy Controls
         </h2>
         <div className="grid sm:grid-cols-3 gap-4">
@@ -185,7 +185,7 @@ export function SettingsPage() {
             <select
               value={profilePrivacy}
               onChange={(e) => setProfilePrivacy(e.target.value as ProfilePrivacy)}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             >
               <option value="public">Public</option>
               <option value="private">Private (approve followers)</option>
@@ -197,7 +197,7 @@ export function SettingsPage() {
             <select
               value={messagePrivacy}
               onChange={(e) => setMessagePrivacy(e.target.value as PrivacyLevel)}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             >
               <option value="everyone">Everyone</option>
               <option value="friends">Friends only</option>
@@ -214,7 +214,7 @@ export function SettingsPage() {
                 setLastSeenPrivacy(next);
                 setShowLastSeen(next !== 'nobody');
               }}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             >
               <option value="everyone">Everyone</option>
               <option value="friends">Friends only</option>
@@ -237,7 +237,7 @@ export function SettingsPage() {
                 setLastSeenPrivacy('everyone');
               }
             }}
-            className="w-4 h-4 accent-[#FF6A00]"
+            className="w-4 h-4 accent-[#8B5CF6]"
           />
         </label>
 
@@ -247,15 +247,15 @@ export function SettingsPage() {
             type="checkbox"
             checked={profileVisitorsPrivacy}
             onChange={(e) => setProfileVisitorsPrivacy(e.target.checked)}
-            className="w-4 h-4 accent-[#FF6A00]"
+            className="w-4 h-4 accent-[#8B5CF6]"
           />
         </label>
       </section>
 
       {/* Notifications & Chat */}
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <Bell className="w-4 h-4 text-[#FF6A00]" />
+          <Bell className="w-4 h-4 text-[#8B5CF6]" />
           Notifications &amp; Chat
         </h2>
         <div className="space-y-3 text-sm">
@@ -265,7 +265,7 @@ export function SettingsPage() {
               type="checkbox"
               checked={notificationSound}
               onChange={(e) => setNotificationSound(e.target.checked)}
-              className="w-4 h-4 accent-[#FF6A00]"
+              className="w-4 h-4 accent-[#8B5CF6]"
             />
           </label>
           <label className="flex items-center justify-between text-zinc-200 cursor-pointer">
@@ -274,7 +274,7 @@ export function SettingsPage() {
               type="checkbox"
               checked={pushNotifications}
               onChange={(e) => setPushNotifications(e.target.checked)}
-              className="w-4 h-4 accent-[#FF6A00]"
+              className="w-4 h-4 accent-[#8B5CF6]"
             />
           </label>
           <label className="flex items-center justify-between text-zinc-200 cursor-pointer">
@@ -283,16 +283,16 @@ export function SettingsPage() {
               type="checkbox"
               checked={readReceipts}
               onChange={(e) => setReadReceipts(e.target.checked)}
-              className="w-4 h-4 accent-[#FF6A00]"
+              className="w-4 h-4 accent-[#8B5CF6]"
             />
           </label>
         </div>
       </section>
 
       {/* Appearance */}
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <Palette className="w-4 h-4 text-[#FF6A00]" />
+          <Palette className="w-4 h-4 text-[#8B5CF6]" />
           Theme &amp; Wallpaper
         </h2>
         <div className="grid sm:grid-cols-2 gap-4">
@@ -301,7 +301,7 @@ export function SettingsPage() {
             <select
               value={theme}
               onChange={(e) => setTheme(e.target.value as ThemeId)}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             >
               <option value="obsidian">Obsidian</option>
               <option value="ember">Ember Glow</option>
@@ -315,7 +315,7 @@ export function SettingsPage() {
             <select
               value={chatWallpaper}
               onChange={(e) => setChatWallpaper(e.target.value as WallpaperId)}
-              className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+              className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
             >
               <option value="ember-grid">Ember Grid</option>
               <option value="obsidian">Pure Obsidian</option>
@@ -327,9 +327,9 @@ export function SettingsPage() {
       </section>
 
       {/* Blocked Accounts */}
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-3">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-3">
         <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <Ban className="w-4 h-4 text-[#FF6A00]" />
+          <Ban className="w-4 h-4 text-[#8B5CF6]" />
           Blocked Accounts ({blocks.length})
         </h2>
         {blocks.length === 0 ? (
@@ -337,12 +337,12 @@ export function SettingsPage() {
         ) : (
           <div className="space-y-2">
             {blocks.map((b) => (
-              <div key={b.id} className="flex items-center justify-between text-sm bg-[#0b0b0b] rounded-xl px-3.5 py-2.5">
+              <div key={b.id} className="flex items-center justify-between text-sm bg-[#080c1d] rounded-xl px-3.5 py-2.5">
                 <span className="font-mono text-xs text-zinc-300 truncate">{b.blockedId}</span>
                 <button
                   type="button"
                   onClick={() => profile && void unblockUser(profile.uid, b.blockedId)}
-                  className="text-xs text-[#FF6A00] hover:underline"
+                  className="text-xs text-[#8B5CF6] hover:underline"
                 >
                   Unblock
                 </button>
@@ -353,7 +353,7 @@ export function SettingsPage() {
       </section>
 
       {/* Session & Danger Zone */}
-      <section className="bg-[#111111] border border-[#FF3030]/25 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+      <section className="bg-[#0d132b] border border-[#FF3030]/25 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
           onClick={() => setConfirmLogout(true)}

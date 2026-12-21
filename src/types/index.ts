@@ -326,8 +326,14 @@ export interface ChannelPost {
   channelId: string;
   authorId: string;
   authorName: string;
+  type?: 'text' | 'emoji' | 'image' | 'video' | 'voice' | 'document' | 'poll';
   text: string;
   mediaUrl: string;
+  fileName?: string;
+  fileSize?: number;
+  fileType?: string;
+  mediaPublicId?: string;
+  mediaResourceType?: 'image' | 'video' | 'raw' | '';
   pinned: boolean;
   reactions: Record<string, string>;
   poll?: PollData | null;

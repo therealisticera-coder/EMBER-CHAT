@@ -39,22 +39,22 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
 
   const iconFor = (type: NotificationRecord['type']) => {
     switch (type) {
-      case 'gift_received': return <Gift className="w-4 h-4 text-[#FF6A00]" />;
-      case 'friend_request': return <UserPlus className="w-4 h-4 text-[#FF6A00]" />;
+      case 'gift_received': return <Gift className="w-4 h-4 text-[#8B5CF6]" />;
+      case 'friend_request': return <UserPlus className="w-4 h-4 text-[#8B5CF6]" />;
       case 'friend_accepted': return <UserCheck className="w-4 h-4 text-emerald-400" />;
       case 'follow': return <UserPlus className="w-4 h-4 text-zinc-300" />;
-      case 'group_invite': return <UsersRound className="w-4 h-4 text-[#FF6A00]" />;
+      case 'group_invite': return <UsersRound className="w-4 h-4 text-[#8B5CF6]" />;
       case 'missed_call': return <PhoneMissed className="w-4 h-4 text-[#FF3030]" />;
       case 'premium_approved':
-      case 'premium_rejected': return <Flame className="w-4 h-4 text-[#FF6A00]" />;
+      case 'premium_rejected': return <Flame className="w-4 h-4 text-[#8B5CF6]" />;
       case 'verified_approved':
       case 'verified_rejected': return <BadgeCheck className="w-4 h-4 text-[#3B9EFF]" />;
       case 'star_request':
-      case 'star_approved': return <Star className="w-4 h-4 text-[#FF6A00]" />;
+      case 'star_approved': return <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />;
       case 'star_rejected': return <Star className="w-4 h-4 text-[#FF3030]" />;
       case 'account_suspended': return <ShieldOff className="w-4 h-4 text-[#FF3030]" />;
       case 'account_restored': return <ShieldCheck className="w-4 h-4 text-emerald-400" />;
-      case 'message': return <MessageCircle className="w-4 h-4 text-[#FF6A00]" />;
+      case 'message': return <MessageCircle className="w-4 h-4 text-[#8B5CF6]" />;
       default: return <Bell className="w-4 h-4 text-zinc-400" />;
     }
   };
@@ -94,7 +94,7 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
       </div>
 
       {notifications.length === 0 ? (
-        <div className="bg-[#111111] border border-white/8 rounded-2xl p-12 text-center space-y-2">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-12 text-center space-y-2">
           <Bell className="w-9 h-9 text-zinc-600 mx-auto" />
           <p className="text-sm font-medium text-zinc-300">All caught up</p>
           <p className="text-xs text-zinc-500">New alerts will appear here in real time.</p>
@@ -105,7 +105,7 @@ export function NotificationsPage({ notifications, onNavigate }: NotificationsPa
             <div
               key={n.id}
               className={`rounded-2xl border p-4 flex items-start justify-between gap-4 transition-colors ${
-                n.read ? 'bg-[#101010] border-white/6' : 'bg-[#16110e] border-[#FF6A00]/30'
+                n.read ? 'bg-[#0c132c] border-white/6' : 'bg-[#16110e] border-[#8B5CF6]/30'
               }`}
             >
               <button

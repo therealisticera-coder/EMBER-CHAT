@@ -1,10 +1,16 @@
 import {
   arrayRemove,
   arrayUnion,
+  collection,
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
+  getDocs,
   increment,
+  limit,
+  orderBy,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -14,6 +20,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import type { ChannelPost, GroupMessage, PollData, UserProfile } from '../types';
 import { randomId, USERNAME_REGEX } from '../utils/format';
+import { cleanupCloudinaryAttachment } from './chat';
 import { createNotification } from './notifications';
 
 // --- GROUPS ---
@@ -234,6 +241,50 @@ export async function toggleGroupMessagePin(groupId: string, msg: GroupMessage) 
   }
 }
 
+export async function unsendGroupMessage(groupId: string, messageId: string) {
+  const path = `groups/${groupId}/messages/${messageId}`;
+  try {
+    const msgRef = doc(db, path);
+    const snap = await getDoc(msgRef);
+    const deletedData = snap.exists() ? (snap.data() as GroupMessage) : null;
+
+    await deleteDoc(msgRef);
+
+    const remainingSnap = await getDocs(
+      query(collection(db, 'groups', groupId, 'messages'), orderBy('createdAt', 'desc'), limit(25))
+    );
+    const remaining = remainingSnap.docs
+      .map((d) => d.data() as GroupMessage)
+      .filter((m) => !m.unsent);
+    const latest = remaining[0] || null;
+    const preview = !latest
+      ? ''
+      : latest.type === 'image'
+      ? latest.text || 'Photo'
+      : latest.type === 'video'
+      ? latest.text || 'Video'
+      : latest.type === 'voice'
+      ? 'Audio message'
+      : latest.type === 'document'
+      ? latest.fileName || 'Document'
+      : latest.text || '';
+
+    await updateDoc(doc(db, 'groups', groupId), {
+      lastMessageText: latest ? `${latest.senderName}: ${preview}`.slice(0, 240) : '',
+      updatedAt: serverTimestamp(),
+    });
+
+    if (deletedData?.mediaPublicId) {
+      const stillReferenced = remaining.some((m) => m.mediaPublicId === deletedData.mediaPublicId);
+      if (!stillReferenced) {
+        void cleanupCloudinaryAttachment(deletedData.mediaPublicId, deletedData.mediaResourceType);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function deleteGroup(groupId: string) {
   try {
     await deleteDoc(doc(db, 'groups', groupId));
@@ -321,23 +372,65 @@ export async function publishChannelPost(params: {
   channelId: string;
   author: UserProfile;
   text: string;
+  type?: 'text' | 'emoji' | 'image' | 'video' | 'voice' | 'document';
+  mediaUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  fileType?: string;
+  mediaPublicId?: string;
+  mediaResourceType?: 'image' | 'video' | 'raw' | '';
 }) {
   const postId = randomId('post');
   try {
-    await setDoc(doc(db, 'channels', params.channelId, 'posts', postId), {
+    const docData: Record<string, unknown> = {
       id: postId,
       channelId: params.channelId,
       authorId: params.author.uid,
       authorName: params.author.displayName.slice(0, 60),
+      type: params.type || 'text',
       text: params.text.trim().slice(0, 4000),
-      mediaUrl: '',
+      mediaUrl: (params.mediaUrl || '').slice(0, 2000),
       pinned: false,
       reactions: {},
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (params.fileName) docData.fileName = params.fileName.slice(0, 180);
+    if (typeof params.fileSize === 'number' && params.fileSize >= 0) {
+      docData.fileSize = Math.floor(params.fileSize);
+    }
+    if (params.fileType) docData.fileType = params.fileType.slice(0, 120);
+    if (params.mediaPublicId) docData.mediaPublicId = params.mediaPublicId.slice(0, 300);
+    if (params.mediaResourceType) docData.mediaResourceType = params.mediaResourceType;
+
+    await setDoc(doc(db, 'channels', params.channelId, 'posts', postId), docData);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `channels/${params.channelId}/posts/${postId}`);
+  }
+}
+
+export async function deleteChannelPost(channelId: string, postId: string) {
+  const path = `channels/${channelId}/posts/${postId}`;
+  try {
+    const postRef = doc(db, path);
+    const snap = await getDoc(postRef);
+    const deletedData = snap.exists() ? (snap.data() as ChannelPost) : null;
+
+    await deleteDoc(postRef);
+
+    if (deletedData?.mediaPublicId) {
+      const remainingSnap = await getDocs(
+        query(collection(db, 'channels', channelId, 'posts'), orderBy('createdAt', 'desc'), limit(25))
+      );
+      const stillReferenced = remainingSnap.docs.some(
+        (d) => (d.data() as ChannelPost).mediaPublicId === deletedData.mediaPublicId
+      );
+      if (!stillReferenced) {
+        void cleanupCloudinaryAttachment(deletedData.mediaPublicId, deletedData.mediaResourceType);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

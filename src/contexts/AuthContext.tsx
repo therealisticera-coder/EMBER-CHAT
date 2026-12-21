@@ -310,6 +310,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshUser = useCallback(async () => {
     if (auth.currentUser) {
       await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
       setFirebaseUser({ ...auth.currentUser } as User);
     }
   }, []);

@@ -467,6 +467,7 @@ async function requireVerifiedUser(req: Request, res: Response, next: NextFuncti
     }
     // Never trust any client-supplied UID; always derive strictly from the verified token
     res.locals.verifiedUid = decoded.uid;
+    res.locals.verifiedEmail = typeof decoded.email === 'string' ? decoded.email : '';
     next();
   } catch {
     res.status(401).json({ error: 'Invalid or expired authentication token. Please sign in again.' });
@@ -835,8 +836,8 @@ async function startServer(): Promise<void> {
 
       const scope = typeof req.body?.scope === 'string' ? req.body.scope.trim().toLowerCase() : '';
       const contextId = typeof req.body?.contextId === 'string' ? req.body.contextId.trim() : '';
-      if ((scope !== 'dm' && scope !== 'group') || !GIFT_ID_REGEX.test(contextId)) {
-        res.status(400).json({ error: 'Invalid chat or group target for attachment upload.' });
+      if ((scope !== 'dm' && scope !== 'group' && scope !== 'channel') || !GIFT_ID_REGEX.test(contextId)) {
+        res.status(400).json({ error: 'Invalid chat, group, or channel target for attachment upload.' });
         return;
       }
 
@@ -918,6 +919,64 @@ async function startServer(): Promise<void> {
         }
 
         res.status(502).json({ error: clientMessage });
+      }
+    }
+  );
+
+  app.post(
+    '/api/chat/cleanup-attachment',
+    requireVerifiedUser,
+    async (req: Request, res: Response): Promise<void> => {
+      const cfg = getCloudinaryConfig();
+      if (!cfg) {
+        res.status(503).json({ error: 'Media cleanup service is not configured.' });
+        return;
+      }
+
+      const verifiedUid = typeof res.locals.verifiedUid === 'string' ? res.locals.verifiedUid : '';
+      if (!verifiedUid || !GIFT_ID_REGEX.test(verifiedUid)) {
+        res.status(401).json({ error: 'Invalid authenticated user.' });
+        return;
+      }
+
+      const publicId = typeof req.body?.publicId === 'string' ? req.body.publicId.trim() : '';
+      const rawResourceType = typeof req.body?.resourceType === 'string' ? req.body.resourceType.trim().toLowerCase() : 'image';
+      const resourceType: 'image' | 'video' | 'raw' =
+        rawResourceType === 'video' ? 'video' : rawResourceType === 'raw' ? 'raw' : 'image';
+
+      if (!publicId || publicId.length > 300 || !/^ember-chat\/attachments\/(dm|group|channel)\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(publicId)) {
+        res.status(400).json({ error: 'Invalid attachment reference.' });
+        return;
+      }
+
+      const parts = publicId.split('/');
+      const ownerUid = parts[4] || '';
+      const isAdminCaller = res.locals.isAdmin === true ||
+        (typeof res.locals.verifiedEmail === 'string' && res.locals.verifiedEmail.toLowerCase() === OWNER_EMAIL.toLowerCase());
+
+      if (ownerUid !== verifiedUid && !isAdminCaller) {
+        res.status(403).json({ error: 'You are not authorized to delete this attachment.' });
+        return;
+      }
+
+      try {
+        const result = await cloudinary.uploader.destroy(publicId, {
+          resource_type: resourceType,
+          invalidate: true,
+        });
+        res.status(200).json({ ok: true, result: result?.result || 'unknown' });
+      } catch (err) {
+        const rawErr = err as { message?: string; http_code?: number };
+        const safeMessage = (rawErr?.message || 'Cleanup failed')
+          .replace(cfg.apiSecret, '[REDACTED]')
+          .replace(cfg.apiKey, '[REDACTED]')
+          .trim();
+        console.error('Cloudinary cleanup error:', {
+          http_code: rawErr?.http_code ?? 502,
+          resourceType,
+          message: safeMessage,
+        });
+        res.status(502).json({ error: 'Failed to remove attachment from storage.' });
       }
     }
   );

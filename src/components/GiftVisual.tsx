@@ -17,15 +17,15 @@ function SvgCollectible({ imageKey }: { imageKey: string }) {
           <defs>
             <linearGradient id="gbBody" x1="20" y1="45" x2="100" y2="105" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#262626" />
-              <stop offset="100%" stopColor="#0f0f0f" />
+              <stop offset="100%" stopColor="#0b1229" />
             </linearGradient>
             <linearGradient id="gbRib" x1="0" y1="0" x2="120" y2="120" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#FFA940" />
-              <stop offset="50%" stopColor="#FF6A00" />
+              <stop offset="50%" stopColor="#8B5CF6" />
               <stop offset="100%" stopColor="#FF3030" />
             </linearGradient>
           </defs>
-          <ellipse cx="60" cy="100" rx="34" ry="7" fill="rgba(255,106,0,0.2)" />
+          <ellipse cx="60" cy="100" rx="34" ry="7" fill="rgba(139, 92, 246,0.2)" />
           <rect x="24" y="48" width="72" height="50" rx="7" fill="url(#gbBody)" stroke="rgba(255,255,255,0.12)" />
           <rect x="19" y="34" width="82" height="18" rx="5" fill="#1d1d1d" stroke="rgba(255,255,255,0.15)" />
           <rect x="53" y="34" width="14" height="64" fill="url(#gbRib)" />
@@ -62,13 +62,13 @@ function SvgCollectible({ imageKey }: { imageKey: string }) {
             </linearGradient>
             <linearGradient id="flameG" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#FFF0B3" />
-              <stop offset="100%" stopColor="#FF6A00" />
+              <stop offset="100%" stopColor="#8B5CF6" />
             </linearGradient>
           </defs>
-          <ellipse cx="60" cy="99" rx="40" ry="7" fill="rgba(255,106,0,0.22)" />
-          <rect x="24" y="72" width="72" height="26" rx="6" fill="url(#cakeTier)" stroke="rgba(255,106,0,0.4)" />
+          <ellipse cx="60" cy="99" rx="40" ry="7" fill="rgba(139, 92, 246,0.22)" />
+          <rect x="24" y="72" width="72" height="26" rx="6" fill="url(#cakeTier)" stroke="rgba(139, 92, 246,0.4)" />
           <rect x="34" y="50" width="52" height="24" rx="5" fill="#281c18" stroke="rgba(255,255,255,0.12)" />
-          <path d="M34 55C40 62 46 52 52 58C58 64 64 52 70 58C76 64 82 54 86 56V50H34V55Z" fill="#FF6A00" />
+          <path d="M34 55C40 62 46 52 52 58C58 64 64 52 70 58C76 64 82 54 86 56V50H34V55Z" fill="#8B5CF6" />
           <rect x="46" y="34" width="5" height="16" rx="2" fill="#f5f5f5" />
           <rect x="57.5" y="30" width="5" height="20" rx="2" fill="#f5f5f5" />
           <rect x="69" y="34" width="5" height="16" rx="2" fill="#f5f5f5" />
@@ -80,10 +80,10 @@ function SvgCollectible({ imageKey }: { imageKey: string }) {
     case 'flower_bouquet':
       return (
         <svg viewBox="0 0 120 120" className="w-full h-full p-4" fill="none">
-          <path d="M40 54L60 104L80 54H40Z" fill="#1e1e1e" stroke="rgba(255,106,0,0.4)" strokeWidth="1.5" />
-          <path d="M51 74H69" stroke="#FF6A00" strokeWidth="4" strokeLinecap="round" />
+          <path d="M40 54L60 104L80 54H40Z" fill="#1e1e1e" stroke="rgba(139, 92, 246,0.4)" strokeWidth="1.5" />
+          <path d="M51 74H69" stroke="#8B5CF6" strokeWidth="4" strokeLinecap="round" />
           <circle cx="44" cy="44" r="13" fill="#E11D48" />
-          <circle cx="76" cy="44" r="13" fill="#FF6A00" />
+          <circle cx="76" cy="44" r="13" fill="#8B5CF6" />
           <circle cx="60" cy="34" r="15" fill="#FF3030" />
           <circle cx="60" cy="49" r="11" fill="#FB923C" />
           <circle cx="60" cy="34" r="5" fill="#FFE4B5" />
@@ -118,7 +118,7 @@ function SvgCollectible({ imageKey }: { imageKey: string }) {
             </linearGradient>
             <linearGradient id="btFoil" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="#FFD27D" />
-              <stop offset="100%" stopColor="#FF6A00" />
+              <stop offset="100%" stopColor="#8B5CF6" />
             </linearGradient>
           </defs>
           <rect x="52" y="18" width="16" height="24" rx="3" fill="url(#btFoil)" />
@@ -134,7 +134,7 @@ function SvgCollectible({ imageKey }: { imageKey: string }) {
           <defs>
             <linearGradient id="crGrad" x1="20" y1="90" x2="100" y2="20" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#FF3030" />
-              <stop offset="50%" stopColor="#FF6A00" />
+              <stop offset="50%" stopColor="#8B5CF6" />
               <stop offset="100%" stopColor="#FFD166" />
             </linearGradient>
           </defs>
@@ -158,7 +158,7 @@ export function GiftVisual({ imageKey, imageUrl, name, className = '' }: GiftVis
 
   if (url && !failed) {
     return (
-      <div className={`relative overflow-hidden bg-[#0E0E0E] ${className}`}>
+      <div className={`relative overflow-hidden bg-[#0b1128] ${className}`}>
         <img
           src={url}
           alt={name}
@@ -171,7 +171,7 @@ export function GiftVisual({ imageKey, imageUrl, name, className = '' }: GiftVis
   }
 
   return (
-    <div className={`relative overflow-hidden bg-gradient-to-b from-[#171210] to-[#0E0E0E] flex items-center justify-center ${className}`}>
+    <div className={`relative overflow-hidden bg-gradient-to-b from-[#171210] to-[#0b1128] flex items-center justify-center ${className}`}>
       <SvgCollectible imageKey={imageKey} />
     </div>
   );

@@ -78,9 +78,9 @@ export function AppShell({
   };
 
   return (
-    <div className="min-h-screen bg-[#080808] text-zinc-100 flex">
+    <div className="min-h-screen bg-[#050711] text-zinc-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-white/8 bg-[#0b0b0b] h-screen sticky top-0">
+      <aside className="hidden lg:flex flex-col w-64 shrink-0 border-r border-white/8 bg-[#080c1d] h-screen sticky top-0">
         <div className="px-5 h-16 flex items-center border-b border-white/8">
           <button
             type="button"
@@ -108,12 +108,12 @@ export function AppShell({
                 onClick={() => handleNav(item.id)}
                 className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-[#FF6A00]/14 text-white border border-[#FF6A00]/30'
+                    ? 'bg-[#8B5CF6]/14 text-white border border-[#8B5CF6]/30'
                     : 'text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#FF6A00]' : ''}`} />
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#8B5CF6]' : ''}`} />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {count > 0 && (
@@ -131,13 +131,13 @@ export function AppShell({
           <button
             type="button"
             onClick={() => handleNav('stars')}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#131313] hover:bg-[#191919] border border-white/8 transition-colors"
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#101734] hover:bg-[#19244d] border border-white/8 transition-colors"
           >
-            <span className="flex items-center gap-2 text-xs text-zinc-400">
-              <Star className="w-3.5 h-3.5 text-[#FF6A00] fill-[#FF6A00]" />
+            <span className="flex items-center gap-2 text-xs text-yellow-300/90">
+              <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
               Demo Stars
             </span>
-            <span className="text-xs font-semibold text-white font-mono tabular-nums">
+            <span className="text-xs font-semibold text-yellow-400 font-mono tabular-nums">
               {(wallet?.starsBalance ?? 0).toLocaleString()}
             </span>
           </button>
@@ -165,7 +165,7 @@ export function AppShell({
       {drawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setDrawerOpen(false)} />
-          <aside className="relative w-72 max-w-[82vw] bg-[#0c0c0c] border-r border-white/10 flex flex-col h-full z-10">
+          <aside className="relative w-72 max-w-[82vw] bg-[#090f24] border-r border-white/10 flex flex-col h-full z-10">
             <div className="px-4 h-14 flex items-center justify-between border-b border-white/8">
               <BrandMark size="sm" />
               <button
@@ -187,15 +187,15 @@ export function AppShell({
                     type="button"
                     onClick={() => handleNav(item.id)}
                     className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium min-h-[44px] ${
-                      isActive ? 'bg-[#FF6A00]/15 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/5'
+                      isActive ? 'bg-[#8B5CF6]/15 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/5'
                     }`}
                   >
                     <span className="flex items-center gap-3">
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-[#FF6A00]' : ''}`} />
+                      <Icon className={`w-4 h-4 ${isActive ? 'text-[#8B5CF6]' : ''}`} />
                       {item.label}
                     </span>
                     {item.id === 'notifications' && unreadNotifications > 0 && (
-                      <span className="text-xs font-semibold text-[#FF6A00] tabular-nums">{unreadNotifications}</span>
+                      <span className="text-xs font-semibold text-[#8B5CF6] tabular-nums">{unreadNotifications}</span>
                     )}
                   </button>
                 );
@@ -208,7 +208,7 @@ export function AppShell({
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col min-h-screen">
         {/* Mobile Top Bar (compact <= 52px) */}
-        <header className="lg:hidden sticky top-0 z-30 h-13 px-3 bg-[#0a0a0a]/95 backdrop-blur-md border-b border-white/8 flex items-center justify-between gap-3">
+        <header className="lg:hidden sticky top-0 z-30 h-13 px-3 bg-[#080d1e]/95 backdrop-blur-md border-b border-white/8 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -224,10 +224,10 @@ export function AppShell({
             <button
               type="button"
               onClick={() => handleNav('stars')}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#141414] text-xs font-mono font-semibold text-white tabular-nums"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#111938] text-xs font-mono font-semibold text-white tabular-nums"
             >
-              <Star className="w-3.5 h-3.5 text-[#FF6A00] fill-[#FF6A00]" />
-              {(wallet?.starsBalance ?? 0).toLocaleString()}
+              <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
+              <span className="text-yellow-400">{(wallet?.starsBalance ?? 0).toLocaleString()}</span>
             </button>
             <button
               type="button"
@@ -237,7 +237,7 @@ export function AppShell({
             >
               <Bell className="w-5 h-5" />
               {unreadNotifications > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#FF6A00]" />
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#8B5CF6]" />
               )}
             </button>
           </div>
@@ -247,7 +247,7 @@ export function AppShell({
 
         {/* Mobile Bottom Navigation Bar (56px height) */}
         <nav
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-[#0a0a0a]/95 backdrop-blur-md border-t border-white/8 grid grid-cols-5 items-center pb-safe"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-[#080d1e]/95 backdrop-blur-md border-t border-white/8 grid grid-cols-5 items-center pb-safe"
           aria-label="Mobile navigation"
         >
           {MOBILE_BOTTOM.map((item) => {
@@ -259,7 +259,7 @@ export function AppShell({
                 type="button"
                 onClick={() => handleNav(item.id)}
                 className={`relative flex flex-col items-center justify-center h-full gap-0.5 text-[10px] font-medium transition-colors ${
-                  isActive ? 'text-[#FF6A00]' : 'text-zinc-500 hover:text-zinc-300'
+                  isActive ? 'text-[#8B5CF6]' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
                 <Icon className="w-5 h-5" />

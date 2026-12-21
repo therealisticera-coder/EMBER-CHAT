@@ -53,14 +53,14 @@ export function CallOverlay() {
   // Incoming Call Screen
   if (incomingCall && !activeCall) {
     return (
-      <div className="fixed inset-0 z-[70] bg-[#080808]/95 backdrop-blur-xl flex flex-col items-center justify-between p-10 text-center">
-        <div className="text-xs font-medium tracking-widest uppercase text-[#FF6A00]">
+      <div className="fixed inset-0 z-[70] bg-[#050711]/95 backdrop-blur-xl flex flex-col items-center justify-between p-10 text-center">
+        <div className="text-xs font-medium tracking-widest uppercase text-[#8B5CF6]">
           Incoming {incomingCall.type} call
         </div>
 
         <div className="relative flex flex-col items-center gap-6">
           <div className="relative">
-            <span className="absolute inset-0 rounded-full border-2 border-[#FF6A00]/60 animate-call-ring" />
+            <span className="absolute inset-0 rounded-full border-2 border-[#8B5CF6]/60 animate-call-ring" />
             <Avatar src={incomingCall.callerPhoto} name={incomingCall.callerName} size="xl" />
           </div>
           <div className="space-y-1">
@@ -100,14 +100,14 @@ export function CallOverlay() {
   const isVideo = activeCall.type === 'video';
 
   return (
-    <div className="fixed inset-0 z-[70] bg-[#080808] flex flex-col justify-between p-6 overflow-hidden">
+    <div className="fixed inset-0 z-[70] bg-[#050711] flex flex-col justify-between p-6 overflow-hidden">
       {/* Remote Video Background */}
       {isVideo && (
         <video
           ref={remoteVideoRef}
           autoPlay
           playsInline
-          className="absolute inset-0 w-full h-full object-cover bg-[#0b0b0b]"
+          className="absolute inset-0 w-full h-full object-cover bg-[#080c1d]"
         />
       )}
       {isVideo && <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-transparent to-black/80 pointer-events-none" />}
@@ -140,7 +140,7 @@ export function CallOverlay() {
             autoPlay
             muted
             playsInline
-            className="w-28 h-40 sm:w-36 sm:h-48 rounded-2xl object-cover border border-white/20 bg-[#111111] shadow-2xl"
+            className="w-28 h-40 sm:w-36 sm:h-48 rounded-2xl object-cover border border-white/20 bg-[#0d132b] shadow-2xl"
           />
         )}
       </div>
@@ -150,7 +150,7 @@ export function CallOverlay() {
         <div className="relative z-10 flex flex-col items-center gap-5">
           <div className="relative">
             {activeCall.status === 'ringing' && (
-              <span className="absolute inset-0 rounded-full border-2 border-[#FF6A00]/60 animate-call-ring" />
+              <span className="absolute inset-0 rounded-full border-2 border-[#8B5CF6]/60 animate-call-ring" />
             )}
             <Avatar src={peerPhoto} name={peerName} size="xl" />
           </div>
@@ -167,7 +167,7 @@ export function CallOverlay() {
           type="button"
           onClick={toggleMute}
           className={`w-13 h-13 rounded-full flex items-center justify-center transition-colors ${
-            isMuted ? 'bg-white text-[#080808]' : 'bg-white/15 text-white hover:bg-white/25'
+            isMuted ? 'bg-white text-[#050711]' : 'bg-white/15 text-white hover:bg-white/25'
           }`}
           aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
         >
@@ -180,7 +180,7 @@ export function CallOverlay() {
               type="button"
               onClick={toggleCamera}
               className={`w-13 h-13 rounded-full flex items-center justify-center transition-colors ${
-                isCameraOff ? 'bg-white text-[#080808]' : 'bg-white/15 text-white hover:bg-white/25'
+                isCameraOff ? 'bg-white text-[#050711]' : 'bg-white/15 text-white hover:bg-white/25'
               }`}
               aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
             >

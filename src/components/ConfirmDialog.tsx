@@ -32,12 +32,12 @@ export function ConfirmDialog({
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-5">
+      <div className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                danger ? 'bg-[#FF3030]/15 text-[#FF3030]' : 'bg-[#FF6A00]/15 text-[#FF6A00]'
+                danger ? 'bg-[#FF3030]/15 text-[#FF3030]' : 'bg-[#8B5CF6]/15 text-[#8B5CF6]'
               }`}
             >
               <AlertTriangle className="w-5 h-5" />

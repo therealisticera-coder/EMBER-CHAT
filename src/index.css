@@ -5,19 +5,25 @@
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --color-obsidian: #080808;
-  --color-surface: #111111;
-  --color-elevated: #171717;
-  --color-ember: #FF6A00;
-  --color-ember-bright: #FF8533;
-  --color-crimson: #FF3030;
-  --color-verified: #3B9EFF;
+  --color-obsidian: #050711;
+  --color-surface: #0b1024;
+  --color-elevated: #121836;
+  --color-ember: #7C3AED;
+  --color-ember-bright: #9D6BFF;
+  --color-crimson: #E11D48;
+  --color-verified: #38BDF8;
+  --color-star: #FACC15;
 }
 
 @layer base {
   html, body {
-    background-color: #080808;
-    color: #f4f4f5;
+    background-color: #050711;
+    background-image:
+      radial-gradient(ellipse 85% 60% at 15% 0%, rgba(23, 37, 84, 0.55) 0%, transparent 60%),
+      radial-gradient(ellipse 75% 55% at 88% 12%, rgba(88, 28, 135, 0.32) 0%, transparent 60%),
+      radial-gradient(ellipse 65% 50% at 50% 100%, rgba(30, 27, 75, 0.45) 0%, transparent 65%);
+    background-attachment: fixed;
+    color: #ffffff;
     font-family: var(--font-sans);
     overflow-x: hidden;
   }
@@ -25,6 +31,7 @@
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-display);
     text-wrap: balance;
+    color: #ffffff;
   }
 
   button, a, [role="button"] {
@@ -32,21 +39,21 @@
   }
 
   button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
-    outline: 2px solid #FF6A00;
+    outline: 2px solid #8B5CF6;
     outline-offset: 2px;
   }
 }
 
 .ember-gradient {
-  background: linear-gradient(135deg, #FF6A00 0%, #FF3030 100%);
+  background: linear-gradient(135deg, #2563EB 0%, #6D28D9 52%, #9333EA 100%);
 }
 
 .ember-glow {
-  box-shadow: 0 0 24px -6px rgba(255, 106, 0, 0.55);
+  box-shadow: 0 0 26px -6px rgba(124, 58, 237, 0.55);
 }
 
 .ember-glow-sm {
-  box-shadow: 0 0 14px -4px rgba(255, 106, 0, 0.45);
+  box-shadow: 0 0 16px -4px rgba(99, 102, 241, 0.48);
 }
 
 .tabular-nums {
@@ -62,11 +69,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(148, 163, 255, 0.18);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 106, 0, 0.45);
+  background: rgba(139, 92, 246, 0.55);
 }
 
 /* Subtle gift float animation */
@@ -116,24 +123,30 @@
 
 /* Chat wallpapers */
 .wallpaper-obsidian {
-  background-color: #080808;
+  background-color: #050711;
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgba(23, 37, 84, 0.35), transparent 55%),
+    radial-gradient(ellipse at 85% 95%, rgba(88, 28, 135, 0.22), transparent 55%);
 }
 .wallpaper-ember-grid {
-  background-color: #080808;
+  background-color: #050711;
   background-image:
-    radial-gradient(circle at 80% 15%, rgba(255, 106, 0, 0.09), transparent 45%),
-    radial-gradient(circle at 15% 85%, rgba(255, 48, 48, 0.07), transparent 45%),
-    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+    radial-gradient(circle at 80% 15%, rgba(124, 58, 237, 0.16), transparent 48%),
+    radial-gradient(circle at 15% 85%, rgba(37, 99, 235, 0.14), transparent 48%),
+    linear-gradient(rgba(148, 163, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 255, 0.03) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
 }
 .wallpaper-carbon {
-  background-color: #0a0a0c;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
-  background-size: 18px 18px;
+  background-color: #060916;
+  background-image:
+    radial-gradient(circle at 15% 20%, rgba(30, 58, 138, 0.18), transparent 45%),
+    radial-gradient(rgba(165, 180, 252, 0.055) 1px, transparent 1px);
+  background-size: 100% 100%, 18px 18px;
 }
 .wallpaper-crimson-mist {
-  background-color: #090607;
-  background-image: radial-gradient(ellipse at top right, rgba(255, 48, 48, 0.12), transparent 55%),
-    radial-gradient(ellipse at bottom left, rgba(255, 106, 0, 0.08), transparent 50%);
+  background-color: #070614;
+  background-image:
+    radial-gradient(ellipse at top right, rgba(147, 51, 234, 0.2), transparent 55%),
+    radial-gradient(ellipse at bottom left, rgba(29, 78, 216, 0.16), transparent 55%);
 }

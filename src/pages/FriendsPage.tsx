@@ -234,7 +234,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
     return (
       <div
         key={target.uid}
-        className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
       >
         <button
           type="button"
@@ -302,7 +302,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                       }
                     )
                   }
-                  className="px-3 py-1.5 rounded-lg bg-[#FF6A00]/15 hover:bg-[#FF6A00]/25 text-xs font-medium text-[#FF6A00] whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-lg bg-[#8B5CF6]/15 hover:bg-[#8B5CF6]/25 text-xs font-medium text-[#8B5CF6] whitespace-nowrap"
                 >
                   Follow
                 </button>
@@ -401,7 +401,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
               <button
                 type="button"
                 onClick={() => void handleOpenChat(target)}
-                className="p-2 rounded-lg bg-white/5 hover:bg-[#FF6A00]/20 text-zinc-300 hover:text-[#FF6A00] transition-colors"
+                className="p-2 rounded-lg bg-white/5 hover:bg-[#8B5CF6]/20 text-zinc-300 hover:text-[#8B5CF6] transition-colors"
                 title="Message"
                 aria-label={`Message ${target.displayName}`}
               >
@@ -485,20 +485,20 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search people..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#111111] border border-white/10 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
+            className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6]"
           />
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
+      <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl overflow-x-auto">
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 ${
-              tab === t.id ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+              tab === t.id ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
             }`}
           >
             <span>{t.label}</span>
@@ -513,7 +513,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
       <div className="space-y-3">
         {tab === 'friends' && (
           friendUsers.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-10 text-center space-y-2">
               <Users className="w-8 h-8 text-zinc-600 mx-auto" />
               <p className="text-sm font-medium text-zinc-300">No friends yet</p>
               <p className="text-xs text-zinc-500">Your accepted friend connections appear here.</p>
@@ -528,7 +528,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             <div className="space-y-3">
               <h2 className="text-sm font-semibold text-zinc-300">Incoming Friend Requests ({incomingReqs.length})</h2>
               {incomingReqs.length === 0 ? (
-                <p className="text-xs text-zinc-500 bg-[#111111] border border-white/8 rounded-xl p-5">
+                <p className="text-xs text-zinc-500 bg-[#0d132b] border border-white/8 rounded-xl p-5">
                   No pending friend requests.
                 </p>
               ) : (
@@ -538,7 +538,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                   return (
                     <div
                       key={r.id}
-                      className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
+                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
                     >
                       <button
                         type="button"
@@ -586,7 +586,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             <div className="space-y-3">
               <h2 className="text-sm font-semibold text-zinc-300">Private Follow Requests ({pendingFollowReqs.length})</h2>
               {pendingFollowReqs.length === 0 ? (
-                <p className="text-xs text-zinc-500 bg-[#111111] border border-white/8 rounded-xl p-5">
+                <p className="text-xs text-zinc-500 bg-[#0d132b] border border-white/8 rounded-xl p-5">
                   No pending follow requests.
                 </p>
               ) : (
@@ -596,7 +596,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                   return (
                     <div
                       key={f.id}
-                      className="bg-[#111111] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
+                      className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 flex items-center justify-between gap-4"
                     >
                       <button
                         type="button"
@@ -619,7 +619,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                             profile &&
                             void runAction(f.id, () => acceptFollowRequest(profile, reqUser.uid), 'Follow approved')
                           }
-                          className="px-3 py-1.5 rounded-lg bg-[#FF6A00] text-xs font-semibold text-white"
+                          className="px-3 py-1.5 rounded-lg bg-[#8B5CF6] text-xs font-semibold text-white"
                         >
                           Approve
                         </button>
@@ -652,7 +652,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
 
         {tab === 'followers' && (
           activeFollowers.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-10 text-center space-y-2">
               <UserCheck className="w-8 h-8 text-zinc-600 mx-auto" />
               <p className="text-sm text-zinc-300">No followers yet</p>
             </div>
@@ -666,7 +666,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
 
         {tab === 'following' && (
           following.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-10 text-center space-y-2">
               <UserPlus className="w-8 h-8 text-zinc-600 mx-auto" />
               <p className="text-sm text-zinc-300">You are not following anyone yet</p>
             </div>
@@ -683,7 +683,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
           <div className="space-y-4">
             <form
               onSubmit={(e) => void handleFindUser(e)}
-              className="bg-[#111111] border border-white/8 rounded-2xl p-4 sm:p-5 space-y-3"
+              className="bg-[#0d132b] border border-white/8 rounded-2xl p-4 sm:p-5 space-y-3"
             >
               <div>
                 <h2 className="text-sm font-semibold text-white">Find by exact username</h2>
@@ -700,7 +700,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
                     onChange={(e) => setDiscoverQuery(e.target.value)}
                     placeholder="Enter username (e.g. alex_ember)"
                     autoComplete="off"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white placeholder-zinc-500 focus:border-[#FF6A00]"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white placeholder-zinc-500 focus:border-[#8B5CF6]"
                   />
                 </div>
                 <button
@@ -714,7 +714,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             </form>
 
             {discoverError && (
-              <div className="bg-[#111111] border border-[#FF3030]/25 rounded-2xl p-5 text-sm text-zinc-300">
+              <div className="bg-[#0d132b] border border-[#FF3030]/25 rounded-2xl p-5 text-sm text-zinc-300">
                 {discoverError}
               </div>
             )}
@@ -722,7 +722,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
             {discoverResult && renderUserRow(discoverResult)}
 
             {!discoverSearched && !discoverResult && !discoverError && (
-              <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+              <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-10 text-center space-y-2">
                 <Search className="w-8 h-8 text-zinc-600 mx-auto" />
                 <p className="text-sm text-zinc-300">Search for a user by their exact username</p>
                 <p className="text-xs text-zinc-500">
@@ -735,7 +735,7 @@ export function FriendsPage({ onOpenChat, onViewProfile }: FriendsPageProps) {
 
         {tab === 'blocked' && (
           blocks.length === 0 ? (
-            <div className="bg-[#111111] border border-white/8 rounded-2xl p-10 text-center space-y-2">
+            <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-10 text-center space-y-2">
               <Ban className="w-8 h-8 text-zinc-600 mx-auto" />
               <p className="text-sm text-zinc-300">No blocked accounts</p>
             </div>

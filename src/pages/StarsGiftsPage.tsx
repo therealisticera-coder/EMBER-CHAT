@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   collection,
   getDocs,
@@ -10,7 +10,6 @@ import {
 } from 'firebase/firestore';
 import {
   Clock,
-  ExternalLink,
   Gift,
   History,
   Lock,
@@ -18,7 +17,6 @@ import {
   ShoppingBag,
   Star,
   Trophy,
-  Upload,
   X,
 } from 'lucide-react';
 import { db } from '../firebase/config';
@@ -30,7 +28,6 @@ import { useUserProfilesByIds } from '../hooks/usePresence';
 import {
   sendGiftTransaction,
   submitStarPurchaseRequest,
-  uploadStarProof,
 } from '../services/gifts';
 import type {
   DirectChat,
@@ -42,7 +39,7 @@ import type {
   UserGift,
 } from '../types';
 import { playGiftChime } from '../utils/audio';
-import { extractErrorMessage, formatRelativeTime, safeUrl } from '../utils/format';
+import { extractErrorMessage, formatRelativeTime } from '../utils/format';
 import { CATEGORY_LABELS } from '../utils/giftCatalog';
 
 type StarsTab = 'store' | 'requests' | 'leaderboard' | 'history';
@@ -70,10 +67,8 @@ export function StarsGiftsPage() {
   const [showBuyStars, setShowBuyStars] = useState(false);
   const [buyAmount, setBuyAmount] = useState('500');
   const [buyNote, setBuyNote] = useState('');
-  const [proofFile, setProofFile] = useState<File | null>(null);
-  const [proofUrlInput, setProofUrlInput] = useState('');
   const [submittingBuy, setSubmittingBuy] = useState(false);
-  const proofInputRef = useRef<HTMLInputElement | null>(null);
+  const buyInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!authReady || !profile?.uid) return;
@@ -188,55 +183,36 @@ export function StarsGiftsPage() {
     }
   };
 
-  const handleProofChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setProofFile(file);
-  };
-
   const handleSubmitBuyStars = async (e: FormEvent) => {
     e.preventDefault();
-    if (!profile) return;
+    if (!profile || buyInFlightRef.current || submittingBuy) return;
     const amount = Math.floor(Number(buyAmount));
-    if (!Number.isFinite(amount) || amount <= 0) {
-      showToast('Enter a valid Star amount.', 'error');
-      return;
-    }
-    if (!proofFile && !proofUrlInput.trim() && !buyNote.trim()) {
-      showToast('Please attach payment proof or add a payment note.', 'error');
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 10000000) {
+      showToast('Enter a valid Star amount between 1 and 10,000,000.', 'error');
       return;
     }
 
+    buyInFlightRef.current = true;
     setSubmittingBuy(true);
     try {
-      let proofUrl = proofUrlInput.trim() ? safeUrl(proofUrlInput.trim()) : '';
-      let proofFileName = '';
-      if (proofUrlInput.trim() && !proofUrl) {
-        throw new Error('Payment proof URL must start with https:// or http://');
-      }
-      if (proofFile) {
-        proofUrl = await uploadStarProof(profile.uid, proofFile);
-        proofFileName = proofFile.name;
-      }
-
-      await submitStarPurchaseRequest({
+      const reqId = await submitStarPurchaseRequest({
         user: profile,
         requestedAmount: amount,
         note: buyNote,
-        proofUrl,
-        proofFileName,
       });
 
-      showToast('Star purchase request submitted for review!', 'success');
+      showToast(
+        `Star purchase request submitted (${amount.toLocaleString()} ★ · ID: ${reqId.slice(0, 12)}).`,
+        'success'
+      );
       setShowBuyStars(false);
       setBuyAmount('500');
       setBuyNote('');
-      setProofFile(null);
-      setProofUrlInput('');
       setTab('requests');
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     } finally {
+      buyInFlightRef.current = false;
       setSubmittingBuy(false);
     }
   };
@@ -268,25 +244,25 @@ export function StarsGiftsPage() {
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
       {/* Header & Stars Wallet */}
-      <section className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-[#111111] border border-white/10 rounded-2xl p-6">
+      <section className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-[#0d132b] border border-white/10 rounded-2xl p-6">
         <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-bold text-white">Stars &amp; Gifts</h1>
           <p className="text-sm text-zinc-400">
-            Send collectible gifts powered by live <span className="text-[#FF6A00] font-semibold">EMBER STARS</span> pricing managed by @TEAMEMBER.
+            Send collectible gifts powered by live <span className="text-yellow-400 font-semibold">EMBER STARS</span> pricing managed by @TEAMEMBER.
           </p>
           <p className="text-xs text-zinc-500">
-            New accounts begin with 0 Stars. Submit a Buy Stars request to top up your wallet.
+            Select your desired Star amount and submit a Buy Stars request to top up your wallet.
           </p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-          <div className="flex items-center gap-4 bg-[#0a0a0a] border border-[#FF6A00]/30 rounded-2xl px-5 py-3.5">
-            <div className="w-11 h-11 rounded-xl ember-gradient ember-glow-sm flex items-center justify-center">
-              <Star className="w-5 h-5 text-white fill-white" />
+          <div className="flex items-center gap-4 bg-[#080d1e] border border-yellow-400/35 rounded-2xl px-5 py-3.5">
+            <div className="w-11 h-11 rounded-xl bg-yellow-400/15 border border-yellow-400/40 flex items-center justify-center">
+              <Star className="w-5 h-5 text-yellow-400 fill-yellow-400" />
             </div>
             <div>
-              <p className="text-xs text-zinc-400">Stars Balance</p>
-              <p className="text-2xl font-bold text-white font-mono tabular-nums">
+              <p className="text-xs text-yellow-200/80">Stars Balance</p>
+              <p className="text-2xl font-bold text-yellow-400 font-mono tabular-nums">
                 {(wallet?.starsBalance ?? 0).toLocaleString()}
               </p>
             </div>
@@ -305,12 +281,12 @@ export function StarsGiftsPage() {
 
       {/* Primary Section Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('store')}
             className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-              tab === 'store' ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+              tab === 'store' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
             }`}
           >
             <Gift className="w-3.5 h-3.5" />
@@ -320,7 +296,7 @@ export function StarsGiftsPage() {
             type="button"
             onClick={() => setTab('requests')}
             className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-              tab === 'requests' ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+              tab === 'requests' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
@@ -330,7 +306,7 @@ export function StarsGiftsPage() {
             type="button"
             onClick={() => setTab('leaderboard')}
             className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-              tab === 'leaderboard' ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+              tab === 'leaderboard' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
             }`}
           >
             <Trophy className="w-3.5 h-3.5" />
@@ -340,7 +316,7 @@ export function StarsGiftsPage() {
             type="button"
             onClick={() => setTab('history')}
             className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-              tab === 'history' ? 'bg-[#FF6A00] text-white' : 'text-zinc-400 hover:text-white'
+              tab === 'history' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
             }`}
           >
             <History className="w-3.5 h-3.5" />
@@ -349,7 +325,7 @@ export function StarsGiftsPage() {
         </div>
 
         {tab === 'store' && (
-          <div className="flex items-center gap-1 p-1 bg-[#111111] border border-white/8 rounded-xl overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 bg-[#0d132b] border border-white/8 rounded-xl overflow-x-auto">
             {(['all', 'classic', 'luxury', 'chill_flames', 'exclusive'] as const).map((cat) => (
               <button
                 key={cat}
@@ -371,11 +347,11 @@ export function StarsGiftsPage() {
         !catalogLoaded ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="h-80 rounded-2xl bg-[#111111] border border-white/8 animate-pulse" />
+              <div key={i} className="h-80 rounded-2xl bg-[#0d132b] border border-white/8 animate-pulse" />
             ))}
           </div>
         ) : filteredGifts.length === 0 ? (
-          <div className="bg-[#111111] border border-white/8 rounded-2xl p-12 text-center space-y-2">
+          <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-12 text-center space-y-2">
             <Gift className="w-9 h-9 text-zinc-600 mx-auto" />
             <p className="text-sm font-medium text-zinc-200">
               {activeCatalog.length === 0
@@ -393,9 +369,9 @@ export function StarsGiftsPage() {
             {filteredGifts.map((gift) => (
               <article
                 key={gift.id}
-                className="group bg-[#111111] border border-white/8 hover:border-[#FF6A00]/45 rounded-2xl overflow-hidden flex flex-col transition-colors"
+                className="group bg-[#0d132b] border border-white/8 hover:border-[#8B5CF6]/45 rounded-2xl overflow-hidden flex flex-col transition-colors"
               >
-                <div className="relative aspect-square bg-[#0E0E0E] overflow-hidden">
+                <div className="relative aspect-square bg-[#0b1128] overflow-hidden">
                   <GiftVisual
                     imageKey={gift.imageKey}
                     imageUrl={gift.imageUrl}
@@ -403,7 +379,7 @@ export function StarsGiftsPage() {
                     className="w-full h-full"
                   />
                   {gift.isPremiumOnly && (
-                    <div className="absolute top-3 left-3 flex items-center gap-1 px-2 py-1 rounded-lg bg-black/75 backdrop-blur-sm text-[11px] font-medium text-[#FF6A00]">
+                    <div className="absolute top-3 left-3 flex items-center gap-1 px-2 py-1 rounded-lg bg-black/75 backdrop-blur-sm text-[11px] font-medium text-[#8B5CF6]">
                       <Lock className="w-3 h-3" />
                       Premium
                     </div>
@@ -418,8 +394,8 @@ export function StarsGiftsPage() {
                         {CATEGORY_LABELS[gift.category]} · {gift.rarity}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1 text-sm font-mono font-bold text-[#FF6A00] tabular-nums shrink-0">
-                      <Star className="w-4 h-4 fill-[#FF6A00]" />
+                    <div className="flex items-center gap-1 text-sm font-mono font-bold text-yellow-400 tabular-nums shrink-0">
+                      <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
                       {gift.price.toLocaleString()}
                     </div>
                   </div>
@@ -448,7 +424,7 @@ export function StarsGiftsPage() {
 
       {/* User Star Purchase Requests */}
       {tab === 'requests' && (
-        <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
           {requests.length === 0 ? (
             <div className="p-10 text-center space-y-3">
               <ShoppingBag className="w-8 h-8 text-zinc-600 mx-auto" />
@@ -483,19 +459,9 @@ export function StarsGiftsPage() {
                         Admin note: <span className="text-zinc-200">{req.reviewNote}</span>
                       </p>
                     )}
-                    <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                    <div className="flex items-center gap-3 text-[11px] text-zinc-500 flex-wrap">
                       <span>{formatRelativeTime(req.createdAt)}</span>
-                      {safeUrl(req.proofUrl) && (
-                        <a
-                          href={safeUrl(req.proofUrl)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-[#FF6A00] hover:underline inline-flex items-center gap-1"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          {req.proofFileName || 'View proof'}
-                        </a>
-                      )}
+                      <span className="font-mono text-zinc-500">ID: {req.id}</span>
                     </div>
                   </div>
                 </div>
@@ -507,7 +473,7 @@ export function StarsGiftsPage() {
 
       {/* Leaderboard */}
       {tab === 'leaderboard' && (
-        <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
           {leaderboard.length === 0 ? (
             <div className="p-10 text-center space-y-2">
               <Trophy className="w-8 h-8 text-zinc-600 mx-auto" />
@@ -519,7 +485,7 @@ export function StarsGiftsPage() {
               {leaderboard.map((row, idx) => (
                 <div key={row.uid} className="p-4 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-4 min-w-0">
-                    <span className={`w-7 text-center font-mono font-bold tabular-nums ${idx < 3 ? 'text-[#FF6A00]' : 'text-zinc-500'}`}>
+                    <span className={`w-7 text-center font-mono font-bold tabular-nums ${idx < 3 ? 'text-[#8B5CF6]' : 'text-zinc-500'}`}>
                       #{idx + 1}
                     </span>
                     <Avatar src={row.user?.photoURL} name={row.user?.displayName || row.username} size="sm" />
@@ -530,7 +496,7 @@ export function StarsGiftsPage() {
                       <p className="text-xs text-zinc-500">@{row.username} · {row.count} gifts</p>
                     </div>
                   </div>
-                  <div className="font-mono font-bold text-[#FF6A00] tabular-nums text-sm shrink-0">
+                  <div className="font-mono font-bold text-yellow-400 tabular-nums text-sm shrink-0">
                     {row.totalValue.toLocaleString()} ★
                   </div>
                 </div>
@@ -542,7 +508,7 @@ export function StarsGiftsPage() {
 
       {/* Transactions */}
       {tab === 'history' && (
-        <div className="bg-[#111111] border border-white/8 rounded-2xl overflow-hidden">
+        <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
           {transactions.length === 0 ? (
             <div className="p-10 text-center text-sm text-zinc-400">
               No Star transactions yet.
@@ -559,7 +525,7 @@ export function StarsGiftsPage() {
                   </div>
                   <span
                     className={`font-mono font-semibold text-sm tabular-nums ${
-                      tx.direction === 'credit' ? 'text-emerald-400' : 'text-[#FF6A00]'
+                      tx.direction === 'credit' ? 'text-emerald-400' : 'text-[#8B5CF6]'
                     }`}
                   >
                     {tx.direction === 'credit' ? '+' : '-'}{tx.amount.toLocaleString()} ★
@@ -576,7 +542,7 @@ export function StarsGiftsPage() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleSendGift}
-            className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4"
+            className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">Send {selectedGift.name}</h2>
@@ -589,7 +555,7 @@ export function StarsGiftsPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-4 p-3 rounded-xl bg-[#0a0a0a] border border-white/8">
+            <div className="flex items-center gap-4 p-3 rounded-xl bg-[#080d1e] border border-white/8">
               <GiftVisual
                 imageKey={selectedGift.imageKey}
                 imageUrl={selectedGift.imageUrl}
@@ -598,7 +564,7 @@ export function StarsGiftsPage() {
               />
               <div>
                 <p className="text-sm font-semibold text-white">{selectedGift.name}</p>
-                <p className="text-xs text-[#FF6A00] font-mono font-semibold tabular-nums">
+                <p className="text-xs text-[#8B5CF6] font-mono font-semibold tabular-nums">
                   {selectedGift.price.toLocaleString()} Stars
                 </p>
               </div>
@@ -613,7 +579,7 @@ export function StarsGiftsPage() {
                 required
                 value={recipientUid}
                 onChange={(e) => setRecipientUid(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                className="w-full px-3 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
               >
                 {activeUsers.map((u) => (
                   <option key={u.uid} value={u.uid}>
@@ -634,7 +600,7 @@ export function StarsGiftsPage() {
                 value={giftMessage}
                 onChange={(e) => setGiftMessage(e.target.value)}
                 placeholder="Write a note with your gift..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white"
               />
             </div>
 
@@ -643,7 +609,7 @@ export function StarsGiftsPage() {
                 type="checkbox"
                 checked={isAnonymous}
                 onChange={(e) => setIsAnonymous(e.target.checked)}
-                className="rounded accent-[#FF6A00]"
+                className="rounded accent-[#8B5CF6]"
               />
               Send anonymously
             </label>
@@ -673,12 +639,12 @@ export function StarsGiftsPage() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleSubmitBuyStars}
-            className="w-full max-w-md bg-[#121212] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-md bg-[#0f1632] border border-white/10 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <Star className="w-5 h-5 text-[#FF6A00] fill-[#FF6A00]" />
-                Buy Stars Request
+                <Star className="w-5 h-5 text-yellow-400 fill-yellow-400" />
+                Buy Stars
               </h2>
               <button
                 type="button"
@@ -691,7 +657,7 @@ export function StarsGiftsPage() {
             </div>
 
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Submit the amount of Stars you want along with payment proof (screenshot or PDF) or a payment note. @TEAMEMBER will review and credit your wallet.
+              Select the number of Stars you want and click <strong className="text-yellow-300">Buy Stars</strong> to send a request to @TEAMEMBER for review.
             </p>
 
             <div className="space-y-1.5">
@@ -707,69 +673,41 @@ export function StarsGiftsPage() {
                 required
                 value={buyAmount}
                 onChange={(e) => setBuyAmount(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white font-mono tabular-nums"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-yellow-300 font-mono tabular-nums"
               />
               <div className="flex flex-wrap gap-1.5 pt-1">
-                {[100, 500, 1000, 2500, 5000].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setBuyAmount(String(preset))}
-                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-[#FF6A00]/20 text-[11px] font-mono text-zinc-300 hover:text-[#FF6A00]"
-                  >
-                    {preset.toLocaleString()} ★
-                  </button>
-                ))}
+                {[100, 500, 1000, 2500, 5000].map((preset) => {
+                  const selected = Number(buyAmount) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setBuyAmount(String(preset))}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border transition-colors ${
+                        selected
+                          ? 'bg-yellow-400/20 border-yellow-400/50 text-yellow-300 font-semibold'
+                          : 'bg-white/5 border-transparent hover:bg-yellow-400/15 text-zinc-300 hover:text-yellow-300'
+                      }`}
+                    >
+                      {preset.toLocaleString()} ★
+                    </button>
+                  );
+                })}
               </div>
-            </div>
-
-            <div className="space-y-2">
-              <span className="text-xs font-medium text-zinc-300">Payment Proof (image or PDF, max 10 MB)</span>
-              <input
-                ref={proofInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
-                onChange={handleProofChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => proofInputRef.current?.click()}
-                className="w-full px-3.5 py-3 rounded-xl border border-dashed border-white/20 hover:border-[#FF6A00]/60 bg-[#0a0a0a] text-xs text-zinc-300 flex items-center justify-center gap-2 transition-colors"
-              >
-                <Upload className="w-4 h-4 text-[#FF6A00]" />
-                {proofFile ? proofFile.name : 'Upload screenshot or PDF receipt'}
-              </button>
-              {proofFile && (
-                <button
-                  type="button"
-                  onClick={() => setProofFile(null)}
-                  className="text-[11px] text-zinc-500 hover:text-[#FF4D4D]"
-                >
-                  Remove selected file
-                </button>
-              )}
-              <input
-                type="url"
-                value={proofUrlInput}
-                onChange={(e) => setProofUrlInput(e.target.value)}
-                placeholder="Or paste proof link (https://...)"
-                className="w-full px-3.5 py-2 rounded-xl bg-[#0a0a0a] border border-white/10 text-xs text-white placeholder-zinc-500"
-              />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="buy-note" className="text-xs font-medium text-zinc-300">
-                Payment Note / Message
+                Note (optional)
               </label>
               <textarea
                 id="buy-note"
-                rows={3}
+                rows={2}
                 maxLength={500}
                 value={buyNote}
                 onChange={(e) => setBuyNote(e.target.value)}
-                placeholder="Reference ID, payment method, or note for @TEAMEMBER..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white placeholder-zinc-500 resize-none"
+                placeholder="Optional message for @TEAMEMBER..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white placeholder-zinc-500 resize-none"
               />
             </div>
 
@@ -784,9 +722,10 @@ export function StarsGiftsPage() {
               <button
                 type="submit"
                 disabled={submittingBuy}
-                className="px-5 py-2 rounded-xl ember-gradient text-sm font-semibold text-white disabled:opacity-50"
+                className="px-5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-sm font-bold text-slate-950 disabled:opacity-50 inline-flex items-center gap-1.5"
               >
-                {submittingBuy ? 'Submitting...' : 'Submit Request'}
+                <Star className="w-4 h-4 fill-slate-950" />
+                {submittingBuy ? 'Submitting...' : 'Buy Stars'}
               </button>
             </div>
           </form>

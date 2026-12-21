@@ -67,36 +67,36 @@ export function PremiumPage() {
 
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-      <section className="rounded-2xl border border-[#FF6A00]/35 bg-gradient-to-br from-[#FF6A00]/20 via-[#150e0a] to-[#0b0b0b] p-8 space-y-4">
+      <section className="rounded-2xl border border-[#8B5CF6]/35 bg-gradient-to-br from-[#8B5CF6]/20 via-[#150e0a] to-[#080c1d] p-8 space-y-4">
         <div className="w-12 h-12 rounded-2xl ember-gradient ember-glow flex items-center justify-center">
           <Flame className="w-6 h-6 text-white" />
         </div>
         <h1 className="text-3xl font-bold text-white">EMBER PREMIUM</h1>
         <p className="text-base font-medium text-white">
-          Want EMBER PREMIUM? Contact the owner on ID: <span className="text-[#FF6A00] font-mono">{OWNER_HANDLE}</span>
+          Want EMBER PREMIUM? Contact the owner on ID: <span className="text-[#8B5CF6] font-mono">{OWNER_HANDLE}</span>
         </p>
         <p className="text-sm text-zinc-300 leading-relaxed max-w-xl">
           Premium membership unlocks exclusive collectibles, themes, and profile styling. Approvals are granted manually by the owner account only.
         </p>
       </section>
 
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-lg font-semibold text-white">Included Benefits</h2>
         <ul className="space-y-2.5">
           {PREMIUM_PERKS.map((perk) => (
             <li key={perk} className="flex items-start gap-2.5 text-sm text-zinc-300">
-              <Check className="w-4 h-4 text-[#FF6A00] shrink-0 mt-0.5" />
+              <Check className="w-4 h-4 text-[#8B5CF6] shrink-0 mt-0.5" />
               <span>{perk}</span>
             </li>
           ))}
         </ul>
       </section>
 
-      <section className="bg-[#111111] border border-white/8 rounded-2xl p-6 space-y-4">
+      <section className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 space-y-4">
         <h2 className="text-lg font-semibold text-white">Your Status</h2>
         {profile?.isPremium ? (
-          <div className="rounded-xl bg-[#FF6A00]/12 border border-[#FF6A00]/35 p-4 text-sm text-white flex items-center gap-3">
-            <Sparkles className="w-5 h-5 text-[#FF6A00]" />
+          <div className="rounded-xl bg-[#8B5CF6]/12 border border-[#8B5CF6]/35 p-4 text-sm text-white flex items-center gap-3">
+            <Sparkles className="w-5 h-5 text-[#8B5CF6]" />
             EMBER PREMIUM is active on your profile.
           </div>
         ) : (
@@ -111,7 +111,7 @@ export function PremiumPage() {
                         ? 'text-emerald-400'
                         : req.status === 'rejected'
                         ? 'text-[#FF4D4D]'
-                        : 'text-[#FF6A00]'
+                        : 'text-[#8B5CF6]'
                     }
                   >
                     {req.status}
@@ -133,7 +133,7 @@ export function PremiumPage() {
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Share why you'd like EMBER PREMIUM..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0a0a0a] border border-white/10 text-sm text-white resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#080d1e] border border-white/10 text-sm text-white resize-none"
                 />
                 <button
                   type="submit"
