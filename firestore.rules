@@ -183,7 +183,7 @@ service cloud.firestore {
 
     function isValidUserGift(data) {
       return data.keys().hasAll(['id', 'giftId', 'giftName', 'imageKey', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'giftId', 'giftName', 'imageKey', 'imageUrl', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'hiddenFromProfile', 'hiddenByRecipient', 'hiddenBySender', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'giftId', 'giftName', 'imageKey', 'imageUrl', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'hiddenFromProfile', 'hiddenByRecipient', 'hiddenBySender', 'hiddenByAdmin', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.giftId) &&
         data.giftName is string && data.giftName.size() >= 1 && data.giftName.size() <= 60 &&
@@ -199,6 +199,7 @@ service cloud.firestore {
         (!('hiddenFromProfile' in data) || data.hiddenFromProfile is bool) &&
         (!('hiddenByRecipient' in data) || data.hiddenByRecipient is bool) &&
         (!('hiddenBySender' in data) || data.hiddenBySender is bool) &&
+        (!('hiddenByAdmin' in data) || data.hiddenByAdmin is bool) &&
         data.createdAt is timestamp;
     }
 
@@ -680,6 +681,16 @@ service cloud.firestore {
           (incoming().followingCount == existing().followingCount || incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1) &&
           (incoming().friendsCount == existing().friendsCount || incoming().friendsCount == existing().friendsCount + 1 || incoming().friendsCount == existing().friendsCount - 1) &&
           (incoming().giftsReceivedCount == existing().giftsReceivedCount || incoming().giftsReceivedCount == existing().giftsReceivedCount + 1)
+        ) ||
+        (isVerified() && isOwner(uid) &&
+          existing().isSuspended == false &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'updatedAt']) &&
+          incoming().giftsReceivedCount is int &&
+          incoming().giftsReceivedCount >= 0 &&
+          incoming().giftsReceivedCount <= 100000
         ) ||
         isAdmin()
       );

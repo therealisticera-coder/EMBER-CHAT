@@ -20,10 +20,12 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   Flame,
   Gift,
   Minus,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   ShieldCheck,
@@ -51,7 +53,13 @@ import {
   updateGiftCatalogItem,
   uploadGiftImage,
 } from '../services/gifts';
-import { batchDeleteDocs } from '../services/history';
+import {
+  batchDeleteDocs,
+  batchSetGiftAdminHistoryVisibility,
+  permanentlyDeleteGift,
+  reconcileAllUsersVisibleGiftCounts,
+  setGiftAdminHistoryVisibility,
+} from '../services/history';
 import {
   clearAllNotifications,
   createNotification,
@@ -187,7 +195,9 @@ export function AdminDashboardPage() {
 
   // History & Transactions filters/pagination
   const [ghSort, setGhSort] = useState<'newest' | 'oldest' | 'price_desc' | 'price_asc'>('newest');
+  const [ghShowCleared, setGhShowCleared] = useState(false);
   const [ghPage, setGhPage] = useState(1);
+  const [syncingCounts, setSyncingCounts] = useState(false);
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | StarTransaction['type']>('all');
   const [txDirFilter, setTxDirFilter] = useState<'all' | 'credit' | 'debit'>('all');
   const [txSort, setTxSort] = useState<'newest' | 'oldest' | 'amount_desc'>('newest');
@@ -239,7 +249,10 @@ export function AdminDashboardPage() {
       );
       setGiftHistory(
         ugS.docs
-          .map((d) => d.data() as UserGift)
+          .map((d) => {
+            const data = d.data() as UserGift;
+            return { ...data, id: data.id || d.id };
+          })
           .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
       );
       setTxs(
@@ -427,9 +440,26 @@ export function AdminDashboardPage() {
     });
   }, [catalog, giftCategoryFilter, search]);
 
+  const adminVisibleGiftHistory = useMemo(
+    () => giftHistory.filter((g) => g.hiddenByAdmin !== true),
+    [giftHistory]
+  );
+
+  const adminClearedGiftHistory = useMemo(
+    () => giftHistory.filter((g) => g.hiddenByAdmin === true),
+    [giftHistory]
+  );
+
+  useEffect(() => {
+    if (ghShowCleared && adminClearedGiftHistory.length === 0) {
+      setGhShowCleared(false);
+    }
+  }, [ghShowCleared, adminClearedGiftHistory.length]);
+
   const filteredGiftHistory = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/^@/, '');
-    const list = giftHistory.filter((g) => {
+    const source = ghShowCleared ? adminClearedGiftHistory : adminVisibleGiftHistory;
+    const list = source.filter((g) => {
       if (!q) return true;
       const liveSender = (!g.isAnonymous && userMap.get(g.senderId)?.usernameLower) || '';
       const liveRecipient = userMap.get(g.recipientId)?.usernameLower || '';
@@ -447,7 +477,7 @@ export function AdminDashboardPage() {
       if (ghSort === 'price_asc') return a.price - b.price;
       return tsToMs(b.createdAt) - tsToMs(a.createdAt);
     });
-  }, [giftHistory, search, ghSort, userMap]);
+  }, [adminVisibleGiftHistory, adminClearedGiftHistory, ghShowCleared, search, ghSort, userMap]);
 
   const filteredTxs = useMemo(() => {
     const q = search.trim().toLowerCase().replace(/^@/, '');
@@ -785,7 +815,7 @@ export function AdminDashboardPage() {
     { id: 'reports', label: `Reports (${reports.filter((r) => r.status === 'open').length})` },
     { id: 'groups', label: `Groups (${groups.length})` },
     { id: 'channels', label: `Channels (${channels.length})` },
-    { id: 'gift_history', label: `Gift History (${giftHistory.length})` },
+    { id: 'gift_history', label: `Gift History (${adminVisibleGiftHistory.length})` },
     { id: 'transactions', label: `Transactions (${txs.length})` },
     { id: 'activity', label: `Activity (${adminNotifs.length})` },
   ];
@@ -2410,7 +2440,10 @@ export function AdminDashboardPage() {
                     <input
                       type="search"
                       value={search}
-                      onChange={(e) => setSearch(e.target.value)}
+                      onChange={(e) => {
+                        setSearch(e.target.value);
+                        setGhPage(1);
+                      }}
                       placeholder="Search gift, sender, or recipient..."
                       className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#0d132b] border border-white/10 text-sm text-white"
                     />
@@ -2425,6 +2458,50 @@ export function AdminDashboardPage() {
                     <option value="price_desc">Highest price</option>
                     <option value="price_asc">Lowest price</option>
                   </select>
+                  <button
+                    type="button"
+                    disabled={syncingCounts}
+                    onClick={async () => {
+                      setSyncingCounts(true);
+                      try {
+                        const result = await reconcileAllUsersVisibleGiftCounts();
+                        showToast(
+                          result.updatedUsers === 0
+                            ? `All ${result.totalUsers} user gift counts are already in sync.`
+                            : `Synced visible gift counts for ${result.updatedUsers} of ${result.totalUsers} users.`,
+                          'success'
+                        );
+                        void loadAll();
+                      } catch (err) {
+                        showToast(extractErrorMessage(err), 'error');
+                      } finally {
+                        setSyncingCounts(false);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-50"
+                    title="Reconcile every user's stored gift count with their actual visible profile gifts"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingCounts ? 'animate-spin' : ''}`} />
+                    {syncingCounts ? 'Syncing...' : 'Sync Gift Counts'}
+                  </button>
+                  {adminClearedGiftHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGhShowCleared((v) => !v);
+                        setSelectedIds(new Set());
+                        setGhPage(1);
+                      }}
+                      className={`px-3 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 ${
+                        ghShowCleared
+                          ? 'bg-[#8B5CF6]/20 border border-[#8B5CF6]/40 text-purple-200'
+                          : 'bg-white/8 hover:bg-white/12 text-zinc-200'
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {ghShowCleared ? 'Back to Active' : `Show Cleared (${adminClearedGiftHistory.length})`}
+                    </button>
+                  )}
                   {visibleIds.length > 0 && (
                     <button
                       type="button"
@@ -2435,22 +2512,22 @@ export function AdminDashboardPage() {
                       {allGhPicked ? 'Deselect' : `Select All (${visibleIds.length})`}
                     </button>
                   )}
-                  {selectedGhIds.length > 0 && (
+                  {selectedGhIds.length > 0 && !ghShowCleared && (
                     <button
                       type="button"
                       onClick={() =>
                         setConfirmState({
-                          title: `Permanently delete ${selectedGhIds.length} gift record${selectedGhIds.length === 1 ? '' : 's'}?`,
+                          title: `Clear ${selectedGhIds.length} entr${selectedGhIds.length === 1 ? 'y' : 'ies'} from Admin Gift History?`,
                           description:
-                            'Permanently deletes the selected gift records from Firestore (also removes them from user profiles and gift history). User wallets and Star balances are NOT modified.',
-                          confirmLabel: `Delete (${selectedGhIds.length})`,
+                            'Clears these entries from Admin Console Gift History only. Gifts displayed on users\' profiles, profile gift counts, sender/recipient history, wallets, and Star transactions remain completely untouched.',
+                          confirmLabel: `Clear Selected (${selectedGhIds.length})`,
                           onConfirm: async () => {
                             setBulkBusy(true);
                             try {
-                              await batchDeleteDocs('userGifts', selectedGhIds);
+                              await batchSetGiftAdminHistoryVisibility(selectedGhIds, true);
                               setSelectedIds(new Set());
                               setConfirmState(null);
-                              showToast(`Deleted ${selectedGhIds.length} gift record(s).`, 'success');
+                              showToast(`Cleared ${selectedGhIds.length} entry(s) from Admin Gift History.`, 'success');
                               void loadAll();
                             } catch (err) {
                               showToast(extractErrorMessage(err), 'error');
@@ -2462,29 +2539,52 @@ export function AdminDashboardPage() {
                       }
                       className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete Selected ({selectedGhIds.length})
+                      <EyeOff className="w-3.5 h-3.5" />
+                      Clear Selected ({selectedGhIds.length})
                     </button>
                   )}
-                  {giftHistory.length > 0 && (
+                  {selectedGhIds.length > 0 && ghShowCleared && (
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={async () => {
+                        setBulkBusy(true);
+                        try {
+                          await batchSetGiftAdminHistoryVisibility(selectedGhIds, false);
+                          setSelectedIds(new Set());
+                          showToast(`Restored ${selectedGhIds.length} entry(s) to Admin Gift History.`, 'success');
+                          void loadAll();
+                        } catch (err) {
+                          showToast(extractErrorMessage(err), 'error');
+                        } finally {
+                          setBulkBusy(false);
+                        }
+                      }}
+                      className="px-3 py-2 rounded-xl bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Restore Selected ({selectedGhIds.length})
+                    </button>
+                  )}
+                  {!ghShowCleared && adminVisibleGiftHistory.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
                         setConfirmState({
-                          title: `Clear ${giftHistory.length} gift history record${giftHistory.length === 1 ? '' : 's'}?`,
+                          title: `Clear ${adminVisibleGiftHistory.length} Admin Gift History entr${adminVisibleGiftHistory.length === 1 ? 'y' : 'ies'}?`,
                           description:
-                            'Permanently deletes all loaded gift records from Firestore. User wallets, Star balances, and transaction audit logs remain untouched.',
+                            'Clears these entries from Admin Console Gift History only. Gifts displayed on users\' profiles, profile gift counts, sender/recipient history, wallets, and Star transactions remain completely untouched.',
                           confirmLabel: 'Clear History',
                           onConfirm: async () => {
                             setBulkBusy(true);
                             try {
-                              await batchDeleteDocs(
-                                'userGifts',
-                                giftHistory.map((g) => g.id)
+                              await batchSetGiftAdminHistoryVisibility(
+                                adminVisibleGiftHistory.map((g) => g.id),
+                                true
                               );
                               setSelectedIds(new Set());
                               setConfirmState(null);
-                              showToast(`Cleared ${giftHistory.length} gift record(s).`, 'success');
+                              showToast(`Cleared ${adminVisibleGiftHistory.length} entry(s) from Admin Gift History.`, 'success');
                               void loadAll();
                             } catch (err) {
                               showToast(extractErrorMessage(err), 'error');
@@ -2496,15 +2596,25 @@ export function AdminDashboardPage() {
                       }
                       className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 inline-flex items-center gap-1.5 ml-auto"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <EyeOff className="w-3.5 h-3.5" />
                       Clear History
                     </button>
                   )}
                 </div>
 
+                {!ghShowCleared && (
+                  <p className="text-xs text-zinc-500">
+                    Clearing Admin Gift History only hides entries from this console — it never removes gifts from user profiles or changes profile gift counts.
+                  </p>
+                )}
+
                 <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden divide-y divide-white/8">
                   {ghSlice.length === 0 ? (
-                    <p className="p-8 text-center text-sm text-zinc-400">No gift transaction records found.</p>
+                    <p className="p-8 text-center text-sm text-zinc-400">
+                      {ghShowCleared
+                        ? 'No cleared Admin Gift History entries.'
+                        : 'No gift history records to show.'}
+                    </p>
                   ) : (
                     ghSlice.map((g) => {
                       const isPicked = selectedIds.has(g.id);
@@ -2537,6 +2647,11 @@ export function AdminDashboardPage() {
                                     Hidden on profile
                                   </span>
                                 )}
+                                {g.hiddenByAdmin && (
+                                  <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 font-normal">
+                                    Cleared from admin history
+                                  </span>
+                                )}
                               </p>
                               <p className="text-xs text-zinc-500 truncate">
                                 {g.isAnonymous ? 'Anonymous' : `@${userMap.get(g.senderId)?.username || g.senderUsername}`} → @{userMap.get(g.recipientId)?.username || g.recipientUsername} ·{' '}
@@ -2544,22 +2659,59 @@ export function AdminDashboardPage() {
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <span className="font-mono font-semibold text-yellow-400 tabular-nums">
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono font-semibold text-yellow-400 tabular-nums mr-1">
                               {g.price.toLocaleString()} ★
                             </span>
+                            {ghShowCleared ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await setGiftAdminHistoryVisibility(g.id, false);
+                                    showToast('Restored entry to Admin Gift History.', 'success');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#8B5CF6]/15 hover:bg-[#8B5CF6]/25 text-xs font-medium text-purple-200 inline-flex items-center gap-1"
+                                title="Restore to Admin Gift History"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                Restore
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await setGiftAdminHistoryVisibility(g.id, true);
+                                    showToast('Cleared from Admin Gift History only. User profile gift kept intact.', 'success');
+                                    void loadAll();
+                                  } catch (err) {
+                                    showToast(extractErrorMessage(err), 'error');
+                                  }
+                                }}
+                                className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-zinc-300"
+                                title="Clear from Admin History only (keeps gift on user profile)"
+                                aria-label="Clear from Admin History only"
+                              >
+                                <EyeOff className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
                                 setConfirmState({
-                                  title: 'Permanently delete gift record?',
-                                  description: `Removes "${g.giftName}" (${g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @${g.recipientUsername}) from Firestore. User wallets and Star balances are NOT modified.`,
-                                  confirmLabel: 'Delete',
+                                  title: 'Permanently delete gift everywhere?',
+                                  description: `PERMANENT ACTION: Deletes "${g.giftName}" (${g.isAnonymous ? 'Anonymous' : `@${g.senderUsername}`} → @${g.recipientUsername}) from Firestore, removes it from the recipient's profile showcase, and updates their visible gift count. Financial Star transaction logs and wallet balances are preserved.`,
+                                  confirmLabel: 'Delete Permanently',
                                   onConfirm: async () => {
                                     setConfirmState(null);
                                     try {
-                                      await deleteDoc(doc(db, 'userGifts', g.id));
-                                      showToast('Gift record deleted.', 'success');
+                                      await permanentlyDeleteGift(g);
+                                      showToast('Gift permanently deleted and recipient count updated.', 'success');
                                       void loadAll();
                                     } catch (err) {
                                       showToast(extractErrorMessage(err), 'error');
@@ -2568,8 +2720,8 @@ export function AdminDashboardPage() {
                                 })
                               }
                               className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300"
-                              title="Delete gift record"
-                              aria-label="Delete gift record"
+                              title="Permanently delete gift from database & user profile"
+                              aria-label="Permanently delete gift"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

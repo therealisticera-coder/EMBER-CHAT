@@ -2,15 +2,17 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
-import type { ChannelPost, GroupMessage } from '../types';
+import type { ChannelPost, GroupMessage, UserGift } from '../types';
 import { cleanupCloudinaryAttachment } from './chat';
 
 const BATCH_LIMIT = 400;
@@ -28,24 +30,160 @@ async function commitInChunks<T>(
   }
 }
 
-export async function setGiftProfileVisibility(giftId: string, hidden: boolean) {
+export async function reconcileUserVisibleGiftCount(uid: string): Promise<number> {
+  if (!uid) return 0;
   try {
+    const [giftsSnap, userSnap] = await Promise.all([
+      getDocs(query(collection(db, 'userGifts'), where('recipientId', '==', uid))),
+      getDoc(doc(db, 'users', uid)),
+    ]);
+
+    const unique = new Map<string, UserGift>();
+    giftsSnap.docs.forEach((d) => {
+      const data = d.data() as UserGift;
+      const id = data.id || d.id;
+      unique.set(id, data);
+    });
+
+    let visibleCount = 0;
+    unique.forEach((g) => {
+      if (g.hiddenFromProfile !== true) visibleCount += 1;
+    });
+
+    if (userSnap.exists()) {
+      const current = userSnap.data()?.giftsReceivedCount;
+      if (current !== visibleCount) {
+        await updateDoc(doc(db, 'users', uid), {
+          giftsReceivedCount: visibleCount,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    return visibleCount;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function reconcileAllUsersVisibleGiftCounts(): Promise<{
+  updatedUsers: number;
+  totalUsers: number;
+}> {
+  try {
+    const [usersSnap, giftsSnap] = await Promise.all([
+      getDocs(collection(db, 'users')),
+      getDocs(collection(db, 'userGifts')),
+    ]);
+
+    const seenGiftIds = new Set<string>();
+    const visibleCounts = new Map<string, number>();
+
+    giftsSnap.docs.forEach((d) => {
+      const g = d.data() as UserGift;
+      const id = g.id || d.id;
+      if (seenGiftIds.has(id)) return;
+      seenGiftIds.add(id);
+      if (g.recipientId && g.hiddenFromProfile !== true) {
+        visibleCounts.set(g.recipientId, (visibleCounts.get(g.recipientId) || 0) + 1);
+      }
+    });
+
+    const updates: Array<{ uid: string; count: number }> = [];
+    usersSnap.docs.forEach((d) => {
+      const uid = d.id;
+      const expected = visibleCounts.get(uid) || 0;
+      const current = d.data()?.giftsReceivedCount;
+      if (current !== expected) {
+        updates.push({ uid, count: expected });
+      }
+    });
+
+    await commitInChunks(updates, (batch, item) => {
+      batch.update(doc(db, 'users', item.uid), {
+        giftsReceivedCount: item.count,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    return { updatedUsers: updates.length, totalUsers: usersSnap.size };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'users');
+  }
+}
+
+export async function setGiftProfileVisibility(
+  giftId: string,
+  hidden: boolean,
+  recipientId?: string
+) {
+  try {
+    let targetUid = recipientId;
+    if (!targetUid) {
+      const snap = await getDoc(doc(db, 'userGifts', giftId));
+      if (snap.exists()) {
+        targetUid = (snap.data() as UserGift).recipientId;
+      }
+    }
     await updateDoc(doc(db, 'userGifts', giftId), {
       hiddenFromProfile: hidden,
+    });
+    if (targetUid) {
+      await reconcileUserVisibleGiftCount(targetUid);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `userGifts/${giftId}`);
+  }
+}
+
+export async function batchSetGiftProfileVisibility(
+  giftIds: string[],
+  hidden: boolean,
+  recipientId?: string
+) {
+  if (giftIds.length === 0) return;
+  try {
+    await commitInChunks(giftIds, (batch, id) => {
+      batch.update(doc(db, 'userGifts', id), { hiddenFromProfile: hidden });
+    });
+    if (recipientId) {
+      await reconcileUserVisibleGiftCount(recipientId);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'userGifts');
+  }
+}
+
+export async function setGiftAdminHistoryVisibility(giftId: string, hidden: boolean) {
+  try {
+    await updateDoc(doc(db, 'userGifts', giftId), {
+      hiddenByAdmin: hidden,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `userGifts/${giftId}`);
   }
 }
 
-export async function batchSetGiftProfileVisibility(giftIds: string[], hidden: boolean) {
+export async function batchSetGiftAdminHistoryVisibility(giftIds: string[], hidden: boolean) {
   if (giftIds.length === 0) return;
   try {
     await commitInChunks(giftIds, (batch, id) => {
-      batch.update(doc(db, 'userGifts', id), { hiddenFromProfile: hidden });
+      batch.update(doc(db, 'userGifts', id), { hiddenByAdmin: hidden });
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, 'userGifts');
+  }
+}
+
+export async function permanentlyDeleteGift(gift: UserGift): Promise<number> {
+  try {
+    await deleteDoc(doc(db, 'userGifts', gift.id));
+    if (gift.recipientId) {
+      return await reconcileUserVisibleGiftCount(gift.recipientId);
+    }
+    return 0;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `userGifts/${gift.id}`);
   }
 }
 

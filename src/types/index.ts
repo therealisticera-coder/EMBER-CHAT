@@ -111,6 +111,7 @@ export interface UserGift {
   hiddenFromProfile?: boolean;
   hiddenByRecipient?: boolean;
   hiddenBySender?: boolean;
+  hiddenByAdmin?: boolean;
   createdAt: Timestamp | null;
 }
 

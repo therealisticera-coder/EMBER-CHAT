@@ -3,6 +3,7 @@ import {
   collection,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   where,
@@ -33,6 +34,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const [recentGifts, setRecentGifts] = useState<UserGift[]>([]);
+  const [myVisibleGiftCount, setMyVisibleGiftCount] = useState<number | null>(null);
 
   const giftUserUids = useMemo(() => {
     const ids: string[] = [];
@@ -69,6 +71,31 @@ export function HomePage({ onNavigate }: HomePageProps) {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!profile?.uid) {
+      setMyVisibleGiftCount(null);
+      return;
+    }
+    const unsub = onSnapshot(
+      query(collection(db, 'userGifts'), where('recipientId', '==', profile.uid), limit(200)),
+      (snap) => {
+        const unique = new Map<string, UserGift>();
+        snap.docs.forEach((d) => {
+          const g = d.data() as UserGift;
+          const id = g.id || d.id;
+          unique.set(id, g);
+        });
+        let count = 0;
+        unique.forEach((g) => {
+          if (g.hiddenFromProfile !== true) count += 1;
+        });
+        setMyVisibleGiftCount(count);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [profile?.uid]);
 
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-8">
@@ -136,7 +163,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-4">
           <p className="text-xs text-zinc-500">Gifts Received</p>
           <p className="text-2xl font-bold text-white mt-1 font-mono tabular-nums">
-            {(profile?.giftsReceivedCount ?? 0).toLocaleString()}
+            {(myVisibleGiftCount ?? profile?.giftsReceivedCount ?? 0).toLocaleString()}
           </p>
         </div>
       </section>

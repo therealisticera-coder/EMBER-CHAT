@@ -104,6 +104,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
   const statusText = canShowStatus ? formatLastSeenStatus(targetPresence, nowMs) : '';
 
   const [gifts, setGifts] = useState<UserGift[]>([]);
+  const [giftsLoaded, setGiftsLoaded] = useState(false);
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const giftSenderIds = useMemo(
     () => gifts.filter((g) => !g.isAnonymous && g.senderId).map((g) => g.senderId),
@@ -133,6 +134,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
   const [avatarError, setAvatarError] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const lastReconciledCountRef = useRef<string>('');
 
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Harassment or abuse');
@@ -229,15 +231,25 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
     setSelectedGiftIds(new Set());
     setShowHiddenGifts(false);
 
+    setGiftsLoaded(false);
+    setGifts([]);
+
     const unsubGifts = onSnapshot(
       query(
         collection(db, 'userGifts'),
         where('recipientId', '==', target.uid),
         orderBy('createdAt', 'desc'),
-        limit(60)
+        limit(200)
       ),
       (snap) => {
-        setGifts(snap.docs.map((d) => d.data() as UserGift));
+        const unique = new Map<string, UserGift>();
+        snap.docs.forEach((d) => {
+          const data = d.data() as UserGift;
+          const id = data.id || d.id;
+          unique.set(id, { ...data, id });
+        });
+        setGifts(Array.from(unique.values()));
+        setGiftsLoaded(true);
       },
       (err) => {
         console.warn('Profile gifts stream warning:', err);
@@ -266,6 +278,31 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       unsubGifts();
     };
   }, [target?.uid]);
+
+  const visibleGiftCount = useMemo(
+    () => gifts.filter((g) => g.hiddenFromProfile !== true).length,
+    [gifts]
+  );
+
+  // Keep own stored giftsReceivedCount reconciled with actual visible gifts (skip no-op writes)
+  useEffect(() => {
+    if (!isMe || !myProfile?.uid || !giftsLoaded || gifts.length >= 200) return;
+    if (myProfile.isSuspended) return;
+    const key = `${myProfile.uid}:${visibleGiftCount}`;
+    if (myProfile.giftsReceivedCount === visibleGiftCount) {
+      lastReconciledCountRef.current = key;
+      return;
+    }
+    if (lastReconciledCountRef.current === key) return;
+    lastReconciledCountRef.current = key;
+    void updateDoc(doc(db, 'users', myProfile.uid), {
+      giftsReceivedCount: visibleGiftCount,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Allow retry on next snapshot/refresh if offline or transient error
+      lastReconciledCountRef.current = '';
+    });
+  }, [isMe, myProfile?.uid, myProfile?.isSuspended, myProfile?.giftsReceivedCount, giftsLoaded, gifts.length, visibleGiftCount]);
 
   if (!activeTarget) return null;
 
@@ -610,7 +647,9 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
             <p className="text-xs text-zinc-400">Friends</p>
           </div>
           <div>
-            <p className="text-xl font-bold text-white font-mono tabular-nums">{activeTarget.giftsReceivedCount}</p>
+            <p className="text-xl font-bold text-white font-mono tabular-nums">
+              {giftsLoaded ? visibleGiftCount : activeTarget.giftsReceivedCount}
+            </p>
             <p className="text-xs text-zinc-400">Gifts Received</p>
           </div>
         </div>
@@ -900,7 +939,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                               setGiftConfirm(null);
                               setGiftActionBusy(true);
                               try {
-                                await batchSetGiftProfileVisibility(ids, true);
+                                await batchSetGiftProfileVisibility(ids, true, activeTarget.uid);
                                 setSelectedGiftIds(new Set());
                                 setGiftSelectMode(false);
                                 showToast(
@@ -958,7 +997,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                               setGiftConfirm(null);
                               setGiftActionBusy(true);
                               try {
-                                await batchSetGiftProfileVisibility(ids, true);
+                                await batchSetGiftProfileVisibility(ids, true, activeTarget.uid);
                                 setSelectedGiftIds(new Set());
                                 showToast('All gifts removed from profile showcase.', 'success');
                               } catch (err) {
@@ -1051,7 +1090,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                                   setGiftConfirm(null);
                                   setGiftActionBusy(true);
                                   try {
-                                    await setGiftProfileVisibility(g.id, true);
+                                    await setGiftProfileVisibility(g.id, true, activeTarget.uid);
                                     showToast(`Removed "${g.giftName}" from profile.`, 'success');
                                   } catch (err) {
                                     showToast(extractErrorMessage(err), 'error');
@@ -1094,7 +1133,8 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                       try {
                         await batchSetGiftProfileVisibility(
                           hiddenGifts.map((g) => g.id),
-                          false
+                          false,
+                          activeTarget.uid
                         );
                         setShowHiddenGifts(false);
                         showToast('All hidden gifts restored to your profile.', 'success');
@@ -1130,7 +1170,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
                           onClick={async () => {
                             setGiftActionBusy(true);
                             try {
-                              await setGiftProfileVisibility(g.id, false);
+                              await setGiftProfileVisibility(g.id, false, activeTarget.uid);
                               showToast(`Restored "${g.giftName}" to profile.`, 'success');
                             } catch (err) {
                               showToast(extractErrorMessage(err), 'error');

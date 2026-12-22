@@ -4,7 +4,6 @@ import {
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   where,
 } from 'firebase/firestore';
@@ -22,11 +21,9 @@ import {
   Square,
   Star,
   Trash2,
-  Trophy,
   X,
 } from 'lucide-react';
 import { db } from '../firebase/config';
-import { Avatar } from '../components/Avatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
@@ -58,7 +55,7 @@ import { playGiftChime } from '../utils/audio';
 import { extractErrorMessage, formatRelativeTime } from '../utils/format';
 import { CATEGORY_LABELS } from '../utils/giftCatalog';
 
-type StarsTab = 'store' | 'my_gifts' | 'requests' | 'leaderboard' | 'history';
+type StarsTab = 'store' | 'my_gifts' | 'requests' | 'history';
 
 export function StarsGiftsPage() {
   const { profile, wallet, authReady } = useAuth();
@@ -72,7 +69,6 @@ export function StarsGiftsPage() {
   const [knownRecipientUids, setKnownRecipientUids] = useState<string[]>([]);
   const [transactions, setTransactions] = useState<StarTransaction[]>([]);
   const [requests, setRequests] = useState<StarPurchaseRequest[]>([]);
-  const [allGifts, setAllGifts] = useState<UserGift[]>([]);
   const [receivedGifts, setReceivedGifts] = useState<UserGift[]>([]);
   const [sentGifts, setSentGifts] = useState<UserGift[]>([]);
 
@@ -159,10 +155,7 @@ export function StarsGiftsPage() {
     void Promise.all([
       getDocs(query(collection(db, 'friendships'), where('members', 'array-contains', profile.uid), limit(50))),
       getDocs(query(collection(db, 'chats'), where('participants', 'array-contains', profile.uid), limit(50))),
-      getDocs(query(collection(db, 'userGifts'), orderBy('createdAt', 'desc'), limit(150))),
-    ]).then(([fSnap, cSnap, gSnap]) => {
-      const gifts = gSnap.docs.map((d) => d.data() as UserGift);
-      setAllGifts(gifts);
+    ]).then(([fSnap, cSnap]) => {
       const ids = new Set<string>([profile.uid]);
       fSnap.docs.forEach((d) => {
         const f = d.data() as Friendship;
@@ -188,11 +181,8 @@ export function StarsGiftsPage() {
     sentGifts.forEach((g) => {
       if (g.recipientId) ids.add(g.recipientId);
     });
-    allGifts.forEach((g) => {
-      if (g.recipientId) ids.add(g.recipientId);
-    });
     return Array.from(ids);
-  }, [knownRecipientUids, receivedGifts, sentGifts, allGifts]);
+  }, [knownRecipientUids, receivedGifts, sentGifts]);
 
   const userMap = useUserProfilesByIds(giftProfileUids, authReady && Boolean(profile?.uid));
   const users = useMemo(() => {
@@ -207,26 +197,6 @@ export function StarsGiftsPage() {
   const filteredGifts = activeCatalog.filter(
     (g) => category === 'all' || g.category === category
   );
-
-  const leaderboard = useMemo(() => {
-    const counts = new Map<string, { username: string; count: number; totalValue: number }>();
-    allGifts.forEach((g) => {
-      const liveUser = userMap.get(g.recipientId);
-      const cur = counts.get(g.recipientId) || {
-        username: liveUser?.username || g.recipientUsername,
-        count: 0,
-        totalValue: 0,
-      };
-      if (liveUser?.username) cur.username = liveUser.username;
-      cur.count += 1;
-      cur.totalValue += g.price;
-      counts.set(g.recipientId, cur);
-    });
-    return Array.from(counts.entries())
-      .map(([uid, info]) => ({ uid, ...info, user: userMap.get(uid) }))
-      .sort((a, b) => b.totalValue - a.totalValue)
-      .slice(0, 15);
-  }, [allGifts, userMap]);
 
   const handleSendGift = async (e: FormEvent) => {
     e.preventDefault();
@@ -385,16 +355,6 @@ export function StarsGiftsPage() {
           >
             <Clock className="w-3.5 h-3.5" />
             My Requests{pendingReqCount > 0 ? ` (${pendingReqCount})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('leaderboard')}
-            className={`px-4 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-              tab === 'leaderboard' ? 'bg-[#8B5CF6] text-white' : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Trophy className="w-3.5 h-3.5" />
-            Leaderboard
           </button>
           <button
             type="button"
@@ -734,7 +694,7 @@ export function StarsGiftsPage() {
                               onClick={async () => {
                                 setActionBusy(true);
                                 try {
-                                  await setGiftProfileVisibility(g.id, !isHiddenProfile);
+                                  await setGiftProfileVisibility(g.id, !isHiddenProfile, profile?.uid);
                                   showToast(
                                     isHiddenProfile
                                       ? `"${g.giftName}" restored to your profile showcase.`
@@ -1032,41 +992,6 @@ export function StarsGiftsPage() {
           </div>
         );
       })()}
-
-      {/* Leaderboard */}
-      {tab === 'leaderboard' && (
-        <div className="bg-[#0d132b] border border-white/8 rounded-2xl overflow-hidden">
-          {leaderboard.length === 0 ? (
-            <div className="p-10 text-center space-y-2">
-              <Trophy className="w-8 h-8 text-zinc-600 mx-auto" />
-              <p className="text-sm text-zinc-300">No gift leaderboard entries yet</p>
-              <p className="text-xs text-zinc-500">Send the first collectible gift to appear here.</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-white/8">
-              {leaderboard.map((row, idx) => (
-                <div key={row.uid} className="p-4 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-4 min-w-0">
-                    <span className={`w-7 text-center font-mono font-bold tabular-nums ${idx < 3 ? 'text-[#8B5CF6]' : 'text-zinc-500'}`}>
-                      #{idx + 1}
-                    </span>
-                    <Avatar src={row.user?.photoURL} name={row.user?.displayName || row.username} size="sm" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">
-                        {row.user?.displayName || `@${row.username}`}
-                      </p>
-                      <p className="text-xs text-zinc-500">@{row.username} · {row.count} gifts</p>
-                    </div>
-                  </div>
-                  <div className="font-mono font-bold text-yellow-400 tabular-nums text-sm shrink-0">
-                    {row.totalValue.toLocaleString()} ★
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Transactions (User Soft-Hide Display Only — Financial Logs Preserved) */}
       {tab === 'history' && (() => {
