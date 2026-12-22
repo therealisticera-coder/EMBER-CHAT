@@ -234,27 +234,30 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
     setGiftsLoaded(false);
     setGifts([]);
 
-    const unsubGifts = onSnapshot(
-      query(
-        collection(db, 'userGifts'),
-        where('recipientId', '==', target.uid),
-        orderBy('createdAt', 'desc'),
-        limit(200)
-      ),
-      (snap) => {
-        const unique = new Map<string, UserGift>();
-        snap.docs.forEach((d) => {
-          const data = d.data() as UserGift;
-          const id = data.id || d.id;
-          unique.set(id, { ...data, id });
-        });
-        setGifts(Array.from(unique.values()));
-        setGiftsLoaded(true);
-      },
-      (err) => {
-        console.warn('Profile gifts stream warning:', err);
-      }
-    );
+    const canViewGiftDocs = isMe || isAdmin;
+    const unsubGifts = canViewGiftDocs
+      ? onSnapshot(
+          query(
+            collection(db, 'userGifts'),
+            where('recipientId', '==', target.uid),
+            orderBy('createdAt', 'desc'),
+            limit(200)
+          ),
+          (snap) => {
+            const unique = new Map<string, UserGift>();
+            snap.docs.forEach((d) => {
+              const data = d.data() as UserGift;
+              const id = data.id || d.id;
+              unique.set(id, { ...data, id });
+            });
+            setGifts(Array.from(unique.values()));
+            setGiftsLoaded(true);
+          },
+          (err) => {
+            console.warn('Profile gifts stream warning:', err);
+          }
+        )
+      : () => {};
 
     let active = true;
     getDocs(
@@ -277,7 +280,7 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
       active = false;
       unsubGifts();
     };
-  }, [target?.uid]);
+  }, [target?.uid, isMe, isAdmin]);
 
   const visibleGiftCount = useMemo(
     () => gifts.filter((g) => g.hiddenFromProfile !== true).length,
@@ -1019,7 +1022,15 @@ export function ProfilePage({ viewingUser, onClearViewing, onOpenChat }: Profile
               )}
             </div>
 
-            {displayedGifts.length === 0 ? (
+            {!isMe && !isAdmin ? (
+              <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center space-y-2">
+                <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
+                <p className="text-sm text-zinc-300">Received gifts are private</p>
+                <p className="text-xs text-zinc-500">
+                  Only the recipient can view their received gift details.
+                </p>
+              </div>
+            ) : displayedGifts.length === 0 ? (
               <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-8 text-center space-y-2">
                 <Gift className="w-8 h-8 text-zinc-600 mx-auto" />
                 <p className="text-sm text-zinc-300">

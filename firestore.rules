@@ -183,7 +183,7 @@ service cloud.firestore {
 
     function isValidUserGift(data) {
       return data.keys().hasAll(['id', 'giftId', 'giftName', 'imageKey', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'giftId', 'giftName', 'imageKey', 'imageUrl', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'hiddenFromProfile', 'hiddenByRecipient', 'hiddenBySender', 'hiddenByAdmin', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'giftId', 'giftName', 'imageKey', 'imageUrl', 'price', 'senderId', 'senderUsername', 'recipientId', 'recipientUsername', 'message', 'isAnonymous', 'hiddenFromProfile', 'hiddenByRecipient', 'hiddenBySender', 'hiddenByAdmin', 'hiddenFromRecentReceived', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.giftId) &&
         data.giftName is string && data.giftName.size() >= 1 && data.giftName.size() <= 60 &&
@@ -200,6 +200,7 @@ service cloud.firestore {
         (!('hiddenByRecipient' in data) || data.hiddenByRecipient is bool) &&
         (!('hiddenBySender' in data) || data.hiddenBySender is bool) &&
         (!('hiddenByAdmin' in data) || data.hiddenByAdmin is bool) &&
+        (!('hiddenFromRecentReceived' in data) || data.hiddenFromRecentReceived is bool) &&
         data.createdAt is timestamp;
     }
 
@@ -793,8 +794,18 @@ service cloud.firestore {
     }
 
     match /userGifts/{giftTxId} {
-      allow get: if isSignedIn() && isValidId(giftTxId);
-      allow list: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(giftTxId) && (
+        (resource != null && (
+          existing().recipientId == request.auth.uid ||
+          existing().senderId == request.auth.uid
+        )) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid ||
+        resource.data.senderId == request.auth.uid ||
+        isAdmin()
+      );
       allow create: if notSuspended() &&
         isValidId(giftTxId) &&
         isValidUserGift(incoming()) &&
@@ -810,7 +821,7 @@ service cloud.firestore {
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isPremium == true);
       allow update: if isSignedIn() && isValidId(giftTxId) && isValidUserGift(incoming()) && (
         (isVerified() && existing().recipientId == request.auth.uid &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromProfile', 'hiddenByRecipient'])) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromProfile', 'hiddenByRecipient', 'hiddenFromRecentReceived'])) ||
         (isVerified() && existing().senderId == request.auth.uid &&
           incoming().diff(existing()).affectedKeys().hasOnly(['hiddenBySender'])) ||
         isAdmin()

@@ -216,6 +216,20 @@ export async function batchSetGiftHistoryVisibility(
   }
 }
 
+export async function batchSetGiftRecentReceivedVisibility(
+  giftIds: string[],
+  hidden: boolean
+) {
+  if (giftIds.length === 0) return;
+  try {
+    await commitInChunks(giftIds, (batch, id) => {
+      batch.update(doc(db, 'userGifts', id), { hiddenFromRecentReceived: hidden });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'userGifts');
+  }
+}
+
 export async function setTransactionHidden(txId: string, hidden: boolean) {
   try {
     await updateDoc(doc(db, 'starTransactions', txId), {

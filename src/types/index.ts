@@ -112,6 +112,7 @@ export interface UserGift {
   hiddenByRecipient?: boolean;
   hiddenBySender?: boolean;
   hiddenByAdmin?: boolean;
+  hiddenFromRecentReceived?: boolean;
   createdAt: Timestamp | null;
 }
 

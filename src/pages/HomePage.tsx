@@ -4,7 +4,6 @@ import {
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   where,
 } from 'firebase/firestore';
@@ -13,14 +12,18 @@ import {
   Megaphone,
   MessageCircle,
   Star,
+  Trash2,
   UserPlus,
 } from 'lucide-react';
 import { db } from '../firebase/config';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GiftVisual } from '../components/GiftVisual';
 import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
 import { useUserProfilesByIds } from '../hooks/usePresence';
+import { batchSetGiftRecentReceivedVisibility } from '../services/history';
 import type { ChannelRecord, NavSection, UserGift, UserProfile } from '../types';
-import { formatRelativeTime } from '../utils/format';
+import { extractErrorMessage, formatRelativeTime } from '../utils/format';
 import { HERO_BANNER_URL } from '../utils/giftCatalog';
 
 interface HomePageProps {
@@ -31,16 +34,19 @@ interface HomePageProps {
 
 export function HomePage({ onNavigate }: HomePageProps) {
   const { profile, wallet } = useAuth();
+  const { showToast } = useToast();
 
   const [channels, setChannels] = useState<ChannelRecord[]>([]);
   const [recentGifts, setRecentGifts] = useState<UserGift[]>([]);
+  const [unclearedRecentIds, setUnclearedRecentIds] = useState<string[]>([]);
   const [myVisibleGiftCount, setMyVisibleGiftCount] = useState<number | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearingRecent, setClearingRecent] = useState(false);
 
   const giftUserUids = useMemo(() => {
     const ids: string[] = [];
     recentGifts.forEach((g) => {
       if (!g.isAnonymous && g.senderId) ids.push(g.senderId);
-      if (g.recipientId) ids.push(g.recipientId);
     });
     return ids;
   }, [recentGifts]);
@@ -48,25 +54,18 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
   useEffect(() => {
     let mounted = true;
-    const load = async () => {
+    const loadChannels = async () => {
       try {
-        const [cSnap, gSnap] = await Promise.all([
-          getDocs(query(collection(db, 'channels'), where('isPrivate', '==', false), limit(6))),
-          getDocs(query(collection(db, 'userGifts'), orderBy('createdAt', 'desc'), limit(16))),
-        ]);
+        const cSnap = await getDocs(
+          query(collection(db, 'channels'), where('isPrivate', '==', false), limit(6))
+        );
         if (!mounted) return;
         setChannels(cSnap.docs.map((d) => d.data() as ChannelRecord));
-        setRecentGifts(
-          gSnap.docs
-            .map((d) => d.data() as UserGift)
-            .filter((g) => g.hiddenFromProfile !== true && g.hiddenByRecipient !== true)
-            .slice(0, 6)
-        );
       } catch (err) {
-        console.warn('Home load error:', err);
+        console.warn('Home channels load error:', err);
       }
     };
-    void load();
+    void loadChannels();
     return () => {
       mounted = false;
     };
@@ -75,27 +74,61 @@ export function HomePage({ onNavigate }: HomePageProps) {
   useEffect(() => {
     if (!profile?.uid) {
       setMyVisibleGiftCount(null);
+      setRecentGifts([]);
+      setUnclearedRecentIds([]);
       return;
     }
+    const currentUid = profile.uid;
     const unsub = onSnapshot(
-      query(collection(db, 'userGifts'), where('recipientId', '==', profile.uid), limit(200)),
+      query(collection(db, 'userGifts'), where('recipientId', '==', currentUid), limit(200)),
       (snap) => {
         const unique = new Map<string, UserGift>();
         snap.docs.forEach((d) => {
           const g = d.data() as UserGift;
+          if (g.recipientId !== currentUid) return;
           const id = g.id || d.id;
-          unique.set(id, g);
+          unique.set(id, { ...g, id });
         });
-        let count = 0;
-        unique.forEach((g) => {
-          if (g.hiddenFromProfile !== true) count += 1;
+        const allReceived = Array.from(unique.values());
+        let visibleProfileCount = 0;
+        const uncleared: UserGift[] = [];
+        allReceived.forEach((g) => {
+          if (g.hiddenFromProfile !== true) visibleProfileCount += 1;
+          if (g.hiddenFromRecentReceived !== true) uncleared.push(g);
         });
-        setMyVisibleGiftCount(count);
+        uncleared.sort(
+          (a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)
+        );
+        setMyVisibleGiftCount(visibleProfileCount);
+        setUnclearedRecentIds(uncleared.map((g) => g.id));
+        setRecentGifts(uncleared.slice(0, 6));
       },
-      () => {}
+      (err) => {
+        console.warn('Recently received gifts stream warning:', err);
+      }
     );
     return () => unsub();
   }, [profile?.uid]);
+
+  const handleClearRecentGifts = async () => {
+    if (unclearedRecentIds.length === 0) {
+      setConfirmClearOpen(false);
+      return;
+    }
+    setClearingRecent(true);
+    try {
+      await batchSetGiftRecentReceivedVisibility(unclearedRecentIds, true);
+      setConfirmClearOpen(false);
+      showToast(
+        'Recently Received Gifts cleared. Your profile gifts and history remain intact.',
+        'success'
+      );
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setClearingRecent(false);
+    }
+  };
 
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-8">
@@ -216,20 +249,32 @@ export function HomePage({ onNavigate }: HomePageProps) {
         </div>
 
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-white">Recently Received Gifts</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('stars')}
-              className="text-xs font-medium text-[#8B5CF6] hover:underline"
-            >
-              Gift store
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {unclearedRecentIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearOpen(true)}
+                  className="text-xs font-medium text-rose-300 hover:text-rose-200 inline-flex items-center gap-1 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear Data
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('stars')}
+                className="text-xs font-medium text-[#8B5CF6] hover:underline"
+              >
+                Gift store
+              </button>
+            </div>
           </div>
           {recentGifts.length === 0 ? (
             <div className="bg-[#0d132b] border border-white/8 rounded-2xl p-6 text-center space-y-2">
               <Gift className="w-7 h-7 text-zinc-600 mx-auto" />
-              <p className="text-sm text-zinc-300">No gifts sent yet</p>
+              <p className="text-sm text-zinc-300">No recently received gifts yet</p>
               <button
                 type="button"
                 onClick={() => onNavigate('stars')}
@@ -254,7 +299,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white truncate">{g.giftName}</p>
                     <p className="text-xs text-zinc-500 truncate">
-                      {g.isAnonymous ? 'Anonymous' : `@${giftUsersMap.get(g.senderId)?.username || g.senderUsername}`} → @{giftUsersMap.get(g.recipientId)?.username || g.recipientUsername} ·{' '}
+                      From {g.isAnonymous ? 'Anonymous' : `@${giftUsersMap.get(g.senderId)?.username || g.senderUsername}`} ·{' '}
                       {formatRelativeTime(g.createdAt)}
                     </p>
                   </div>
@@ -281,6 +326,18 @@ export function HomePage({ onNavigate }: HomePageProps) {
         <span aria-hidden="true">·</span>
         <span>EMBER CHAT by TEAM EMBER</span>
       </section>
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Clear Recently Received Gifts?"
+        description={`Clears ${unclearedRecentIds.length} gift${unclearedRecentIds.length === 1 ? '' : 's'} from your Recently Received Gifts section only. Your profile gifts, gift count, Stars, sender history, and transaction records remain completely untouched. New gifts sent to you will appear here normally.`}
+        confirmLabel="Clear Data"
+        loading={clearingRecent}
+        onConfirm={() => void handleClearRecentGifts()}
+        onCancel={() => {
+          if (!clearingRecent) setConfirmClearOpen(false);
+        }}
+      />
     </div>
   );
 }
